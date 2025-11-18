@@ -114,17 +114,38 @@ You have access to a knowledge base of legal documents. Use it as your primary s
 
 **Click "Create agent"**
 
-### Step 3: Add Knowledge Base to Agent L1
+### Step 3: Configure Agent L1 (Post-Creation)
 
-After agent is created:
+After you click "Create agent", you'll see the agent details page with several new sections:
 
-1. **In the agent details page**, scroll down to **"Knowledge bases"** section
-2. Click **"Add knowledge base"**
-3. You'll see a dialog (Knowledge Base doesn't exist yet - that's normal)
-4. **Leave this for now** - we'll add it after creating the Knowledge Base
-5. Click **"Save"** at bottom of page
+**Recommended Settings for Legal Research Agent:**
 
-**Note**: You'll come back to this after creating the Knowledge Base.
+1. **Memory** (scroll to find it)
+   - **Enable**: YES (recommended for legal Q&A)
+   - Reason: Allows agent to retain context across multiple sessions, recall past legal analyses
+
+2. **Code Interpreter** (in Additional settings)
+   - **Enable**: NO (not needed)
+
+3. **User Input** (in Additional settings)
+   - **Enable**: NO (for now - can enable later if needed for approval workflows)
+
+4. **Guardrails** (in Guardrail details section)
+   - **Skip for now** - optional safety feature
+
+5. **Action Groups**
+   - **Skip for now** - not needed for Knowledge Base-only setup
+
+6. **Orchestration Strategy**
+   - **Keep default** - use AWS's advanced prompts unless you have specific customization needs
+
+7. **Knowledge Bases** (scroll down)
+   - **Status**: Empty right now (Knowledge Base doesn't exist yet)
+   - **Action**: Leave this for now - we'll add it after creating the Knowledge Base
+
+8. **Click "Save"** at bottom of page to save these settings
+
+**Note**: You'll come back to attach the Knowledge Base after creating it in Part 3.
 
 ---
 
@@ -177,9 +198,36 @@ You coordinate between different systems and ensure documents flow through appro
 
 **Click "Create agent"**
 
-### Step 3: Configure Tools for Agent L2 (Optional for Demo)
+### Step 3: Configure Agent L2 (Post-Creation)
 
-You can add tools later if needed. For now, just create the agent.
+After you click "Create agent", you'll see the agent details page:
+
+**Recommended Settings for Document Operations Agent:**
+
+1. **Memory** (scroll to find it)
+   - **Enable**: NO (optional for this agent - it's more orchestration-focused than conversational)
+   - Reason: Not critical for workflow routing and intake management
+
+2. **Code Interpreter** (in Additional settings)
+   - **Enable**: NO
+
+3. **User Input** (in Additional settings)
+   - **Enable**: YES (optional - can request clarification during routing)
+
+4. **Guardrails**
+   - **Skip for now** - optional
+
+5. **Action Groups**
+   - **Skip for now** - not needed for initial setup
+
+6. **Orchestration Strategy**
+   - **Keep default**
+
+7. **Knowledge Bases**
+   - **Status**: Empty (Agent L2 doesn't need a knowledge base)
+   - **Action**: Leave blank
+
+8. **Click "Save"** at bottom of page
 
 ---
 
@@ -254,14 +302,18 @@ Once created:
 
 ## Part 4: Connect Knowledge Base to Agent L1
 
-Now that Knowledge Base exists:
+Now that the Knowledge Base is created, you need to attach it to Agent L1:
 
-1. **Go back to Agent L1** (legal-research-agent)
-2. Scroll to **"Knowledge bases"** section
-3. Click **"Add knowledge base"**
-4. Select **"legal-kb-aws-law-vpc"**
-5. Click **"Associate"**
-6. Click **"Save"** at bottom
+1. **Go back to Agent L1** (legal-research-agent) in Bedrock console
+2. Scroll down to the **"Knowledge bases"** section
+3. Click **"Add knowledge base"** button
+4. In the dropdown, select: **"legal-kb-aws-law-vpc"**
+   - (This is the KB you just created in Part 3)
+5. Click **"Associate"** or **"Add"** button (button label may vary)
+6. You should now see **"legal-kb-aws-law-vpc"** listed in the Knowledge bases section
+7. Click **"Save"** at the bottom of the page to save the agent configuration
+
+**Expected Result**: Agent L1 now has access to your legal documents through the Knowledge Base. When you ask Agent L1 questions about contracts, it will search the Knowledge Base for relevant documents.
 
 ---
 
@@ -347,6 +399,21 @@ BEDROCK_KB_ID=MNOP9012QR
 ### Problem: "S3 bucket not found" when adding data source
 **Solution**: This is expected - the bucket doesn't exist yet. Infrastructure Agent will create it. You can leave the S3 URI as a placeholder and update it later.
 
+### Problem: Knowledge Bases section is blank after creating knowledge base
+**Solution**: This is normal! The Knowledge Base is created separately, not automatically attached.
+- Go to Agent L1 (legal-research-agent)
+- Scroll to "Knowledge bases" section
+- Click "Add knowledge base" button
+- Select "legal-kb-aws-law-vpc" from the dropdown
+- Click "Associate" or "Add"
+- Click "Save" at the bottom
+
+### Problem: "Idle session timeout" setting - what is it?
+**Solution**: This controls how long an agent conversation can remain inactive before timing out (default: 600 seconds / 10 minutes). For legal document analysis:
+- **Agent L1**: Leave at default (users may take time reading documents)
+- **Agent L2**: Leave at default
+This is controlled in Additional settings and doesn't require changes for demo purposes.
+
 ---
 
 ## Checklist: Confirm You've Completed Everything
@@ -403,6 +470,54 @@ Once you complete above:
 - Agent searches Knowledge Base for relevant documents
 - Agent uses those documents to answer questions
 - Result is grounded in your actual legal documents
+
+---
+
+## New Bedrock Features Reference (AWS Updates)
+
+When you created your agents, you may have noticed several new configuration options in the console. Here's what they do:
+
+### Memory
+**What it does**: Allows your agent to remember context across multiple conversations and sessions. The agent can recall past interactions and use that history to inform future responses.
+
+**For our use case**:
+- **Agent L1** (Legal Research): **ENABLED** - Beneficial for legal Q&A where context from previous questions helps answer new ones
+- **Agent L2** (Document Operations): **DISABLED** - Not critical for workflow orchestration
+
+### Code Interpreter (Additional Settings)
+**What it does**: Enables the agent to write, execute, and test code to solve problems.
+
+**For our use case**: **DISABLED** - Not needed for legal document analysis
+
+### User Input (Additional Settings)
+**What it does**: Allows the agent to pause and ask the user for clarification or additional information during task execution.
+
+**For our use case**:
+- **Agent L1**: Not needed initially
+- **Agent L2**: Can enable if you want approval workflows to prompt for confirmation
+
+### Guardrails (Guardrail details section)
+**What it does**: Provides content safety filters to block harmful, abusive, or inappropriate content.
+
+**For our use case**: **OPTIONAL** - Recommended for production but not required for demo. You can add later if needed.
+
+### Action Groups
+**What it does**: Allows your agent to call external APIs, AWS services, or custom functions. Each action group is a collection of API operations the agent can invoke.
+
+**For our use case**: **NOT NEEDED** initially - Knowledge Base is sufficient for legal document analysis. You could add Action Groups later to:
+- Call external legal databases
+- Trigger Lambda functions for workflow automation
+- Update DynamoDB records
+
+### Orchestration Strategy
+**What it does**: Controls how the agent processes information and reasons through problems. AWS provides advanced prompts by default.
+
+**For our use case**: **KEEP DEFAULT** - Unless you have specific customization needs, use AWS's orchestration strategy
+
+### Multi-agent Collaboration
+**What it does**: Allows your agent to delegate tasks to other agents and coordinate responses.
+
+**For our use case**: **NOT NEEDED** initially - One legal research agent is sufficient. Could be useful in future if you want specialized agents for different legal domains.
 
 ---
 
