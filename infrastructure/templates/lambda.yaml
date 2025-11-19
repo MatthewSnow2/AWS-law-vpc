@@ -1,0 +1,359 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Lambda functions for AWS Legal Assistant - 5 API handlers for document upload, chat, workflow tracking, and approval queue'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Environment name for resource naming
+
+  LambdaExecutionRoleArn:
+    Type: String
+    Description: ARN of Lambda execution role (from iam.yaml stack)
+
+  ConversationsTableName:
+    Type: String
+    Description: DynamoDB Conversations table name (from dynamodb.yaml stack)
+
+  MessagesTableName:
+    Type: String
+    Description: DynamoDB Messages table name (from dynamodb.yaml stack)
+
+  DocumentsTableName:
+    Type: String
+    Description: DynamoDB Documents table name (from dynamodb.yaml stack)
+
+  ApprovalQueueTableName:
+    Type: String
+    Description: DynamoDB ApprovalQueue table name (from dynamodb.yaml stack)
+
+  WorkflowsTableName:
+    Type: String
+    Description: DynamoDB Workflows table name (from dynamodb.yaml stack)
+
+  DocumentsBucketName:
+    Type: String
+    Description: S3 Documents bucket name (from s3.yaml stack)
+
+  BedrockAgentL1Id:
+    Type: String
+    Description: Bedrock Agent L1 ID (from Bedrock console)
+
+  BedrockAgentL2Id:
+    Type: String
+    Description: Bedrock Agent L2 ID (from Bedrock console)
+
+  BedrockKnowledgeBaseId:
+    Type: String
+    Description: Bedrock Knowledge Base ID (from Bedrock console)
+
+  CodeSourceBucket:
+    Type: String
+    Description: S3 bucket containing Lambda function code (e.g., lambda-source-code-dev)
+
+  CodeSourcePrefix:
+    Type: String
+    Default: legal-assistant
+    Description: S3 prefix for Lambda function code
+
+  CodeS3ObjectVersion:
+    Type: String
+    Default: ''
+    Description: Optional S3 object version ID for code (for versioning control)
+
+Resources:
+  # ============================================================================
+  # Lambda Layer for Common Dependencies
+  # ============================================================================
+  CommonDependenciesLayer:
+    Type: AWS::Lambda::LayerVersion
+    Properties:
+      LayerName: !Sub 'legal-assistant-common-deps-${Environment}'
+      Description: Common dependencies for Legal Assistant Lambda functions
+      Content:
+        S3Bucket: !Ref CodeSourceBucket
+        S3Key: !Sub '${CodeSourcePrefix}/layers/common-deps.zip'
+      CompatibleRuntimes:
+        - python3.11
+      CompatibleArchitectures:
+        - x86_64
+
+  # ============================================================================
+  # 1. Document Upload Handler Lambda
+  # ============================================================================
+  DocumentUploadHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'DocumentUploadHandler-${Environment}'
+      Runtime: python3.11
+      Handler: handlers/upload_handler.lambda_handler
+      Role: !Ref LambdaExecutionRoleArn
+      Timeout: 60
+      MemorySize: 512
+      Layers:
+        - !Ref CommonDependenciesLayer
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DOCUMENTS_TABLE: !Ref DocumentsTableName
+          CONVERSATIONS_TABLE: !Ref ConversationsTableName
+          S3_BUCKET: !Ref DocumentsBucketName
+          BEDROCK_AGENT_L1_ID: !Ref BedrockAgentL1Id
+          BEDROCK_REGION: !Ref AWS::Region
+          MAX_FILE_SIZE_MB: '50'
+          ALLOWED_EXTENSIONS: 'pdf,docx,txt,doc'
+      Code:
+        S3Bucket: !Ref CodeSourceBucket
+        S3Key: !Sub '${CodeSourcePrefix}/handlers/upload_handler.zip'
+        S3ObjectVersion: !If [UseCodeObjectVersion, !Ref CodeS3ObjectVersion, !Ref 'AWS::NoValue']
+      Tags:
+        - Key: Component
+          Value: UploadHandler
+        - Key: Environment
+          Value: !Ref Environment
+
+  DocumentUploadHandlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/DocumentUploadHandler-${Environment}'
+      RetentionInDays: 30
+
+  # ============================================================================
+  # 2. Chat Message Handler Lambda
+  # ============================================================================
+  ChatMessageHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ChatMessageHandler-${Environment}'
+      Runtime: python3.11
+      Handler: handlers/chat_handler.lambda_handler
+      Role: !Ref LambdaExecutionRoleArn
+      Timeout: 90
+      MemorySize: 512
+      Layers:
+        - !Ref CommonDependenciesLayer
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          MESSAGES_TABLE: !Ref MessagesTableName
+          CONVERSATIONS_TABLE: !Ref ConversationsTableName
+          WORKFLOWS_TABLE: !Ref WorkflowsTableName
+          BEDROCK_AGENT_L1_ID: !Ref BedrockAgentL1Id
+          BEDROCK_AGENT_L2_ID: !Ref BedrockAgentL2Id
+          BEDROCK_KB_ID: !Ref BedrockKnowledgeBaseId
+          BEDROCK_REGION: !Ref AWS::Region
+          INTENT_CONFIDENCE_THRESHOLD: '0.7'
+          DEFAULT_WORKFLOW_TYPE: 'L1'
+      Code:
+        S3Bucket: !Ref CodeSourceBucket
+        S3Key: !Sub '${CodeSourcePrefix}/handlers/chat_handler.zip'
+        S3ObjectVersion: !If [UseCodeObjectVersion, !Ref CodeS3ObjectVersion, !Ref 'AWS::NoValue']
+      Tags:
+        - Key: Component
+          Value: ChatHandler
+        - Key: Environment
+          Value: !Ref Environment
+
+  ChatMessageHandlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/ChatMessageHandler-${Environment}'
+      RetentionInDays: 30
+
+  # ============================================================================
+  # 3. Workflow Status Handler Lambda
+  # ============================================================================
+  WorkflowStatusHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'WorkflowStatusHandler-${Environment}'
+      Runtime: python3.11
+      Handler: handlers/workflow_handler.lambda_handler
+      Role: !Ref LambdaExecutionRoleArn
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - !Ref CommonDependenciesLayer
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          WORKFLOWS_TABLE: !Ref WorkflowsTableName
+          MESSAGES_TABLE: !Ref MessagesTableName
+          APPROVAL_QUEUE_TABLE: !Ref ApprovalQueueTableName
+          AWS_REGION: !Ref AWS::Region
+      Code:
+        S3Bucket: !Ref CodeSourceBucket
+        S3Key: !Sub '${CodeSourcePrefix}/handlers/workflow_handler.zip'
+        S3ObjectVersion: !If [UseCodeObjectVersion, !Ref CodeS3ObjectVersion, !Ref 'AWS::NoValue']
+      Tags:
+        - Key: Component
+          Value: WorkflowHandler
+        - Key: Environment
+          Value: !Ref Environment
+
+  WorkflowStatusHandlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/WorkflowStatusHandler-${Environment}'
+      RetentionInDays: 30
+
+  # ============================================================================
+  # 4. Conversation List Handler Lambda
+  # ============================================================================
+  ConversationListHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ConversationListHandler-${Environment}'
+      Runtime: python3.11
+      Handler: handlers/conversation_handler.lambda_handler
+      Role: !Ref LambdaExecutionRoleArn
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - !Ref CommonDependenciesLayer
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONVERSATIONS_TABLE: !Ref ConversationsTableName
+          MESSAGES_TABLE: !Ref MessagesTableName
+          DOCUMENTS_TABLE: !Ref DocumentsTableName
+          AWS_REGION: !Ref AWS::Region
+          PAGE_SIZE: '20'
+      Code:
+        S3Bucket: !Ref CodeSourceBucket
+        S3Key: !Sub '${CodeSourcePrefix}/handlers/conversation_handler.zip'
+        S3ObjectVersion: !If [UseCodeObjectVersion, !Ref CodeS3ObjectVersion, !Ref 'AWS::NoValue']
+      Tags:
+        - Key: Component
+          Value: ConversationHandler
+        - Key: Environment
+          Value: !Ref Environment
+
+  ConversationListHandlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/ConversationListHandler-${Environment}'
+      RetentionInDays: 30
+
+  # ============================================================================
+  # 5. Approval Queue Handler Lambda
+  # ============================================================================
+  ApprovalQueueHandler:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub 'ApprovalQueueHandler-${Environment}'
+      Runtime: python3.11
+      Handler: handlers/approval_handler.lambda_handler
+      Role: !Ref LambdaExecutionRoleArn
+      Timeout: 30
+      MemorySize: 256
+      Layers:
+        - !Ref CommonDependenciesLayer
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          APPROVAL_QUEUE_TABLE: !Ref ApprovalQueueTableName
+          WORKFLOWS_TABLE: !Ref WorkflowsTableName
+          CONVERSATIONS_TABLE: !Ref ConversationsTableName
+          DOCUMENTS_TABLE: !Ref DocumentsTableName
+          AWS_REGION: !Ref AWS::Region
+      Code:
+        S3Bucket: !Ref CodeSourceBucket
+        S3Key: !Sub '${CodeSourcePrefix}/handlers/approval_handler.zip'
+        S3ObjectVersion: !If [UseCodeObjectVersion, !Ref CodeS3ObjectVersion, !Ref 'AWS::NoValue']
+      Tags:
+        - Key: Component
+          Value: ApprovalHandler
+        - Key: Environment
+          Value: !Ref Environment
+
+  ApprovalQueueHandlerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/ApprovalQueueHandler-${Environment}'
+      RetentionInDays: 30
+
+Conditions:
+  UseCodeObjectVersion: !Not [!Equals [!Ref CodeS3ObjectVersion, '']]
+
+Outputs:
+  DocumentUploadHandlerArn:
+    Description: Document Upload Handler Lambda ARN
+    Value: !GetAtt DocumentUploadHandler.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-DocumentUploadHandlerArn'
+
+  DocumentUploadHandlerName:
+    Description: Document Upload Handler Lambda name
+    Value: !Ref DocumentUploadHandler
+    Export:
+      Name: !Sub '${AWS::StackName}-DocumentUploadHandlerName'
+
+  ChatMessageHandlerArn:
+    Description: Chat Message Handler Lambda ARN
+    Value: !GetAtt ChatMessageHandler.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ChatMessageHandlerArn'
+
+  ChatMessageHandlerName:
+    Description: Chat Message Handler Lambda name
+    Value: !Ref ChatMessageHandler
+    Export:
+      Name: !Sub '${AWS::StackName}-ChatMessageHandlerName'
+
+  WorkflowStatusHandlerArn:
+    Description: Workflow Status Handler Lambda ARN
+    Value: !GetAtt WorkflowStatusHandler.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkflowStatusHandlerArn'
+
+  WorkflowStatusHandlerName:
+    Description: Workflow Status Handler Lambda name
+    Value: !Ref WorkflowStatusHandler
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkflowStatusHandlerName'
+
+  ConversationListHandlerArn:
+    Description: Conversation List Handler Lambda ARN
+    Value: !GetAtt ConversationListHandler.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ConversationListHandlerArn'
+
+  ConversationListHandlerName:
+    Description: Conversation List Handler Lambda name
+    Value: !Ref ConversationListHandler
+    Export:
+      Name: !Sub '${AWS::StackName}-ConversationListHandlerName'
+
+  ApprovalQueueHandlerArn:
+    Description: Approval Queue Handler Lambda ARN
+    Value: !GetAtt ApprovalQueueHandler.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ApprovalQueueHandlerArn'
+
+  ApprovalQueueHandlerName:
+    Description: Approval Queue Handler Lambda name
+    Value: !Ref ApprovalQueueHandler
+    Export:
+      Name: !Sub '${AWS::StackName}-ApprovalQueueHandlerName'
+
+  LambdaLayerArn:
+    Description: Common dependencies Lambda layer ARN
+    Value: !Ref CommonDependenciesLayer
+    Export:
+      Name: !Sub '${AWS::StackName}-CommonDependenciesLayer'
+
+  AllFunctionArns:
+    Description: ARNs of all Lambda functions
+    Value: !Sub |
+      DocumentUploadHandler: ${DocumentUploadHandler.Arn}
+      ChatMessageHandler: ${ChatMessageHandler.Arn}
+      WorkflowStatusHandler: ${WorkflowStatusHandler.Arn}
+      ConversationListHandler: ${ConversationListHandler.Arn}
+      ApprovalQueueHandler: ${ApprovalQueueHandler.Arn}
+    Export:
+      Name: !Sub '${AWS::StackName}-AllFunctionArns'

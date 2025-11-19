@@ -1,0 +1,1068 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Step Functions for AWS Legal Assistant - 4 workflow orchestrations (L1-L4)'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Environment name for resource naming
+
+  StepFunctionsExecutionRoleArn:
+    Type: String
+    Description: ARN of Step Functions execution role (from iam.yaml stack)
+
+  ChatMessageHandlerArn:
+    Type: String
+    Description: ARN of Chat Message Handler Lambda (from lambda.yaml stack)
+
+  DocumentUploadHandlerArn:
+    Type: String
+    Description: ARN of Document Upload Handler Lambda (from lambda.yaml stack)
+
+  WorkflowsTableName:
+    Type: String
+    Description: DynamoDB Workflows table name (from dynamodb.yaml stack)
+
+  ConversationsTableName:
+    Type: String
+    Description: DynamoDB Conversations table name (from dynamodb.yaml stack)
+
+  ApprovalQueueTableName:
+    Type: String
+    Description: DynamoDB ApprovalQueue table name (from dynamodb.yaml stack)
+
+Resources:
+  # ============================================================================
+  # L1 Workflow State Machine - Basic Query Answering
+  # ============================================================================
+  L1WorkflowStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineType: STANDARD
+      RoleArn: !Ref StepFunctionsExecutionRoleArn
+      StateMachineName: !Sub 'L1-BasicQuery-${Environment}'
+      DefinitionString: !Sub |
+        {
+          "Comment": "L1 Workflow - Basic query answering with RAG",
+          "StartAt": "InitializeWorkflow",
+          "States": {
+            "InitializeWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #startTime = :startTime, #workflowType = :type",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#startTime": "startedAt",
+                  "#workflowType": "workflowType"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "RUNNING"
+                  },
+                  ":startTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":type": {
+                    "S": "L1"
+                  }
+                }
+              },
+              "ResultPath": "$.workflowInit",
+              "Next": "ProcessMessage"
+            },
+            "ProcessMessage": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 90,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.messageResult",
+              "Next": "CheckApprovalNeeded"
+            },
+            "CheckApprovalNeeded": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.messageResult.requiresApproval",
+                  "BooleanEquals": true,
+                  "Next": "CreateApprovalItem"
+                }
+              ],
+              "Default": "CompleteWorkflow"
+            },
+            "CreateApprovalItem": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:putItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Item": {
+                  "approvalId": {
+                    "S.$": "$.messageResult.approvalId"
+                  },
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  },
+                  "status": {
+                    "S": "PENDING"
+                  },
+                  "contentType": {
+                    "S": "GENERATED_DOCUMENT"
+                  },
+                  "content": {
+                    "S.$": "$.messageResult.generatedContent"
+                  },
+                  "createdAt": {
+                    "S.$": "$$.State.EnteredTime"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalResult",
+              "Next": "WaitForApproval"
+            },
+            "WaitForApproval": {
+              "Type": "Wait",
+              "Seconds": 300,
+              "Next": "CheckApprovalStatus"
+            },
+            "CheckApprovalStatus": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:getItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Key": {
+                  "approvalId": {
+                    "S.$": "$.messageResult.approvalId"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalStatus",
+              "Next": "EvaluateApprovalDecision"
+            },
+            "EvaluateApprovalDecision": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "APPROVED",
+                  "Next": "CompleteWorkflow"
+                },
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "REJECTED",
+                  "Next": "WorkflowFailed"
+                }
+              ],
+              "Default": "CompleteWorkflow"
+            },
+            "CompleteWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "COMPLETED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "SUCCESS"
+                  }
+                }
+              },
+              "End": true
+            },
+            "WorkflowFailed": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result, #error = :error",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result",
+                  "#error": "errorMessage"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "FAILED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "FAILURE"
+                  },
+                  ":error": {
+                    "S.$": "$.error.Error"
+                  }
+                }
+              },
+              "End": true
+            }
+          }
+        }
+      Tags:
+        - Key: Component
+          Value: L1Workflow
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================================================
+  # L2 Workflow State Machine - Document Analysis & Summarization
+  # ============================================================================
+  L2WorkflowStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineType: STANDARD
+      RoleArn: !Ref StepFunctionsExecutionRoleArn
+      StateMachineName: !Sub 'L2-DocumentAnalysis-${Environment}'
+      DefinitionString: !Sub |
+        {
+          "Comment": "L2 Workflow - Document analysis, summarization, and key extraction",
+          "StartAt": "InitializeWorkflow",
+          "States": {
+            "InitializeWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #startTime = :startTime, #workflowType = :type",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#startTime": "startedAt",
+                  "#workflowType": "workflowType"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "RUNNING"
+                  },
+                  ":startTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":type": {
+                    "S": "L2"
+                  }
+                }
+              },
+              "ResultPath": "$.workflowInit",
+              "Next": "AnalyzeDocument"
+            },
+            "AnalyzeDocument": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 120,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.analysisResult",
+              "Next": "ExtractKeyPoints"
+            },
+            "ExtractKeyPoints": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 90,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.keyPointsResult",
+              "Next": "GenerateSummary"
+            },
+            "GenerateSummary": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 90,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.summaryResult",
+              "Next": "CreateApprovalItem"
+            },
+            "CreateApprovalItem": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:putItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Item": {
+                  "approvalId": {
+                    "S.$": "$.analysisResult.approvalId"
+                  },
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  },
+                  "status": {
+                    "S": "PENDING"
+                  },
+                  "contentType": {
+                    "S": "DOCUMENT_ANALYSIS"
+                  },
+                  "analysisData": {
+                    "S.$": "States.JsonToString($.analysisResult)"
+                  },
+                  "createdAt": {
+                    "S.$": "$$.State.EnteredTime"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalResult",
+              "Next": "WaitForApproval"
+            },
+            "WaitForApproval": {
+              "Type": "Wait",
+              "Seconds": 600,
+              "Next": "CheckApprovalStatus"
+            },
+            "CheckApprovalStatus": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:getItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Key": {
+                  "approvalId": {
+                    "S.$": "$.analysisResult.approvalId"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalStatus",
+              "Next": "EvaluateApprovalDecision"
+            },
+            "EvaluateApprovalDecision": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "APPROVED",
+                  "Next": "CompleteWorkflow"
+                },
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "REJECTED",
+                  "Next": "WorkflowFailed"
+                }
+              ],
+              "Default": "CompleteWorkflow"
+            },
+            "CompleteWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "COMPLETED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "SUCCESS"
+                  }
+                }
+              },
+              "End": true
+            },
+            "WorkflowFailed": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result, #error = :error",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result",
+                  "#error": "errorMessage"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "FAILED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "FAILURE"
+                  },
+                  ":error": {
+                    "S.$": "$.error.Error"
+                  }
+                }
+              },
+              "End": true
+            }
+          }
+        }
+      Tags:
+        - Key: Component
+          Value: L2Workflow
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================================================
+  # L3 Workflow State Machine - Multi-Document Comparison & Drafting
+  # ============================================================================
+  L3WorkflowStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineType: STANDARD
+      RoleArn: !Ref StepFunctionsExecutionRoleArn
+      StateMachineName: !Sub 'L3-DocumentComparison-${Environment}'
+      DefinitionString: !Sub |
+        {
+          "Comment": "L3 Workflow - Multi-document comparison and contract drafting",
+          "StartAt": "InitializeWorkflow",
+          "States": {
+            "InitializeWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #startTime = :startTime, #workflowType = :type",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#startTime": "startedAt",
+                  "#workflowType": "workflowType"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "RUNNING"
+                  },
+                  ":startTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":type": {
+                    "S": "L3"
+                  }
+                }
+              },
+              "ResultPath": "$.workflowInit",
+              "Next": "CompareDocuments"
+            },
+            "CompareDocuments": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 180,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.comparisonResult",
+              "Next": "DraftDocument"
+            },
+            "DraftDocument": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 180,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.draftResult",
+              "Next": "CreateApprovalItem"
+            },
+            "CreateApprovalItem": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:putItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Item": {
+                  "approvalId": {
+                    "S.$": "$.draftResult.approvalId"
+                  },
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  },
+                  "status": {
+                    "S": "PENDING"
+                  },
+                  "contentType": {
+                    "S": "DRAFTED_DOCUMENT"
+                  },
+                  "draftedContent": {
+                    "S.$": "$.draftResult.content"
+                  },
+                  "comparisonData": {
+                    "S.$": "States.JsonToString($.comparisonResult)"
+                  },
+                  "createdAt": {
+                    "S.$": "$$.State.EnteredTime"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalResult",
+              "Next": "WaitForApproval"
+            },
+            "WaitForApproval": {
+              "Type": "Wait",
+              "Seconds": 1800,
+              "Next": "CheckApprovalStatus"
+            },
+            "CheckApprovalStatus": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:getItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Key": {
+                  "approvalId": {
+                    "S.$": "$.draftResult.approvalId"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalStatus",
+              "Next": "EvaluateApprovalDecision"
+            },
+            "EvaluateApprovalDecision": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "APPROVED",
+                  "Next": "PublishDraft"
+                },
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "REQUIRES_REVISION",
+                  "Next": "RevisionCycle"
+                },
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "REJECTED",
+                  "Next": "WorkflowFailed"
+                }
+              ],
+              "Default": "CompleteWorkflow"
+            },
+            "RevisionCycle": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 180,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.revisionResult",
+              "Next": "PublishDraft"
+            },
+            "PublishDraft": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #draftUri = :draftUri",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#draftUri": "publishedDraftUri"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "DRAFT_PUBLISHED"
+                  },
+                  ":draftUri": {
+                    "S.$": "$.draftResult.s3Uri"
+                  }
+                }
+              },
+              "ResultPath": "$.publishResult",
+              "Next": "CompleteWorkflow"
+            },
+            "CompleteWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "COMPLETED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "SUCCESS"
+                  }
+                }
+              },
+              "End": true
+            },
+            "WorkflowFailed": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result, #error = :error",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result",
+                  "#error": "errorMessage"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "FAILED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "FAILURE"
+                  },
+                  ":error": {
+                    "S.$": "$.error.Error"
+                  }
+                }
+              },
+              "End": true
+            }
+          }
+        }
+      Tags:
+        - Key: Component
+          Value: L3Workflow
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================================================
+  # L4 Workflow State Machine - Risk Assessment & Legal Compliance
+  # ============================================================================
+  L4WorkflowStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineType: STANDARD
+      RoleArn: !Ref StepFunctionsExecutionRoleArn
+      StateMachineName: !Sub 'L4-RiskAssessment-${Environment}'
+      DefinitionString: !Sub |
+        {
+          "Comment": "L4 Workflow - Risk assessment and legal compliance review",
+          "StartAt": "InitializeWorkflow",
+          "States": {
+            "InitializeWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #startTime = :startTime, #workflowType = :type",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#startTime": "startedAt",
+                  "#workflowType": "workflowType"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "RUNNING"
+                  },
+                  ":startTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":type": {
+                    "S": "L4"
+                  }
+                }
+              },
+              "ResultPath": "$.workflowInit",
+              "Next": "AssessRisks"
+            },
+            "AssessRisks": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 180,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.riskAssessment",
+              "Next": "CheckComplianceRequirements"
+            },
+            "CheckComplianceRequirements": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 180,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.complianceCheck",
+              "Next": "GenerateRecommendations"
+            },
+            "GenerateRecommendations": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:ChatMessageHandler-${Environment}",
+              "TimeoutSeconds": 180,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.TaskFailed"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "WorkflowFailed",
+                  "ResultPath": "$.error"
+                }
+              ],
+              "ResultPath": "$.recommendations",
+              "Next": "CreateApprovalItem"
+            },
+            "CreateApprovalItem": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:putItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Item": {
+                  "approvalId": {
+                    "S.$": "$.riskAssessment.approvalId"
+                  },
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  },
+                  "status": {
+                    "S": "PENDING"
+                  },
+                  "contentType": {
+                    "S": "RISK_ASSESSMENT"
+                  },
+                  "riskData": {
+                    "S.$": "States.JsonToString($.riskAssessment)"
+                  },
+                  "complianceData": {
+                    "S.$": "States.JsonToString($.complianceCheck)"
+                  },
+                  "recommendations": {
+                    "S.$": "States.JsonToString($.recommendations)"
+                  },
+                  "createdAt": {
+                    "S.$": "$$.State.EnteredTime"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalResult",
+              "Next": "WaitForApproval"
+            },
+            "WaitForApproval": {
+              "Type": "Wait",
+              "Seconds": 2700,
+              "Next": "CheckApprovalStatus"
+            },
+            "CheckApprovalStatus": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:getItem",
+              "Parameters": {
+                "TableName": "${ApprovalQueueTableName}",
+                "Key": {
+                  "approvalId": {
+                    "S.$": "$.riskAssessment.approvalId"
+                  }
+                }
+              },
+              "ResultPath": "$.approvalStatus",
+              "Next": "EvaluateApprovalDecision"
+            },
+            "EvaluateApprovalDecision": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "APPROVED",
+                  "Next": "CompleteWorkflow"
+                },
+                {
+                  "Variable": "$.approvalStatus.Item.status.S",
+                  "StringEquals": "REJECTED",
+                  "Next": "WorkflowFailed"
+                }
+              ],
+              "Default": "CompleteWorkflow"
+            },
+            "CompleteWorkflow": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "COMPLETED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "SUCCESS"
+                  }
+                }
+              },
+              "End": true
+            },
+            "WorkflowFailed": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::dynamodb:updateItem",
+              "Parameters": {
+                "TableName": "${WorkflowsTableName}",
+                "Key": {
+                  "workflowId": {
+                    "S.$": "$.workflowId"
+                  }
+                },
+                "UpdateExpression": "SET #status = :status, #endTime = :endTime, #result = :result, #error = :error",
+                "ExpressionAttributeNames": {
+                  "#status": "status",
+                  "#endTime": "completedAt",
+                  "#result": "result",
+                  "#error": "errorMessage"
+                },
+                "ExpressionAttributeValues": {
+                  ":status": {
+                    "S": "FAILED"
+                  },
+                  ":endTime": {
+                    "S.$": "$$.State.EnteredTime"
+                  },
+                  ":result": {
+                    "S": "FAILURE"
+                  },
+                  ":error": {
+                    "S.$": "$.error.Error"
+                  }
+                }
+              },
+              "End": true
+            }
+          }
+        }
+      Tags:
+        - Key: Component
+          Value: L4Workflow
+        - Key: Environment
+          Value: !Ref Environment
+
+Outputs:
+  L1WorkflowArn:
+    Description: L1 Workflow State Machine ARN
+    Value: !Ref L1WorkflowStateMachine
+    Export:
+      Name: !Sub '${AWS::StackName}-L1WorkflowArn'
+
+  L2WorkflowArn:
+    Description: L2 Workflow State Machine ARN
+    Value: !Ref L2WorkflowStateMachine
+    Export:
+      Name: !Sub '${AWS::StackName}-L2WorkflowArn'
+
+  L3WorkflowArn:
+    Description: L3 Workflow State Machine ARN
+    Value: !Ref L3WorkflowStateMachine
+    Export:
+      Name: !Sub '${AWS::StackName}-L3WorkflowArn'
+
+  L4WorkflowArn:
+    Description: L4 Workflow State Machine ARN
+    Value: !Ref L4WorkflowStateMachine
+    Export:
+      Name: !Sub '${AWS::StackName}-L4WorkflowArn'
+
+  AllWorkflowArns:
+    Description: ARNs of all Step Functions state machines
+    Value: !Sub |
+      L1-BasicQuery: ${L1WorkflowStateMachine}
+      L2-DocumentAnalysis: ${L2WorkflowStateMachine}
+      L3-DocumentComparison: ${L3WorkflowStateMachine}
+      L4-RiskAssessment: ${L4WorkflowStateMachine}
+    Export:
+      Name: !Sub '${AWS::StackName}-AllWorkflowArns'

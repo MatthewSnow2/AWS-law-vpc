@@ -1,0 +1,357 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'DynamoDB tables for AWS Legal Assistant - 7 tables with indexes and billing'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Environment name for resource naming
+
+Resources:
+  # 1. Conversations Table
+  ConversationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'Conversations-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: conversationId
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: matterId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversationId
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: Conversations
+        - Key: Environment
+          Value: !Ref Environment
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-userId
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: conversationId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2-matterId
+          KeySchema:
+            - AttributeName: matterId
+              KeyType: HASH
+            - AttributeName: conversationId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # 2. Messages Table
+  MessagesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'Messages-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: conversationId
+          AttributeType: S
+        - AttributeName: timestamp_messageId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: conversationId
+          KeyType: HASH
+        - AttributeName: timestamp_messageId
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: Messages
+        - Key: Environment
+          Value: !Ref Environment
+
+  # 3. Documents Table
+  DocumentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'Documents-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: documentId
+          AttributeType: S
+        - AttributeName: matterId
+          AttributeType: S
+        - AttributeName: uploadedBy
+          AttributeType: S
+      KeySchema:
+        - AttributeName: documentId
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: Documents
+        - Key: Environment
+          Value: !Ref Environment
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-matterId
+          KeySchema:
+            - AttributeName: matterId
+              KeyType: HASH
+            - AttributeName: documentId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2-uploadedBy
+          KeySchema:
+            - AttributeName: uploadedBy
+              KeyType: HASH
+            - AttributeName: documentId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # 4. ApprovalQueue Table
+  ApprovalQueueTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'ApprovalQueue-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: approvalId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: matterId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: approvalId
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: ApprovalQueue
+        - Key: Environment
+          Value: !Ref Environment
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-status
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: approvalId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2-matterId
+          KeySchema:
+            - AttributeName: matterId
+              KeyType: HASH
+            - AttributeName: approvalId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # 5. Workflows Table
+  WorkflowsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'Workflows-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: workflowId
+          AttributeType: S
+        - AttributeName: conversationId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+      KeySchema:
+        - AttributeName: workflowId
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: Workflows
+        - Key: Environment
+          Value: !Ref Environment
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-conversationId
+          KeySchema:
+            - AttributeName: conversationId
+              KeyType: HASH
+            - AttributeName: workflowId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: GSI2-status
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: workflowId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # 6. Users Table
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'Users-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: Users
+        - Key: Environment
+          Value: !Ref Environment
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-email
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  # 7. AuditLog Table
+  AuditLogTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'AuditLog-${Environment}'
+      AttributeDefinitions:
+        - AttributeName: matterId_eventDate
+          AttributeType: S
+        - AttributeName: timestamp_eventId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: matterId_eventDate
+          KeyType: HASH
+        - AttributeName: timestamp_eventId
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: Component
+          Value: AuditLog
+        - Key: Environment
+          Value: !Ref Environment
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      TTL:
+        AttributeName: expiresAt
+        Enabled: true
+
+Outputs:
+  ConversationsTableName:
+    Description: Conversations table name
+    Value: !Ref ConversationsTable
+    Export:
+      Name: !Sub '${AWS::StackName}-ConversationsTableName'
+
+  ConversationsTableArn:
+    Description: Conversations table ARN
+    Value: !GetAtt ConversationsTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ConversationsTableArn'
+
+  MessagesTableName:
+    Description: Messages table name
+    Value: !Ref MessagesTable
+    Export:
+      Name: !Sub '${AWS::StackName}-MessagesTableName'
+
+  MessagesTableArn:
+    Description: Messages table ARN
+    Value: !GetAtt MessagesTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-MessagesTableArn'
+
+  DocumentsTableName:
+    Description: Documents table name
+    Value: !Ref DocumentsTable
+    Export:
+      Name: !Sub '${AWS::StackName}-DocumentsTableName'
+
+  DocumentsTableArn:
+    Description: Documents table ARN
+    Value: !GetAtt DocumentsTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-DocumentsTableArn'
+
+  ApprovalQueueTableName:
+    Description: ApprovalQueue table name
+    Value: !Ref ApprovalQueueTable
+    Export:
+      Name: !Sub '${AWS::StackName}-ApprovalQueueTableName'
+
+  ApprovalQueueTableArn:
+    Description: ApprovalQueue table ARN
+    Value: !GetAtt ApprovalQueueTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ApprovalQueueTableArn'
+
+  WorkflowsTableName:
+    Description: Workflows table name
+    Value: !Ref WorkflowsTable
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkflowsTableName'
+
+  WorkflowsTableArn:
+    Description: Workflows table ARN
+    Value: !GetAtt WorkflowsTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-WorkflowsTableArn'
+
+  UsersTableName:
+    Description: Users table name
+    Value: !Ref UsersTable
+    Export:
+      Name: !Sub '${AWS::StackName}-UsersTableName'
+
+  UsersTableArn:
+    Description: Users table ARN
+    Value: !GetAtt UsersTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-UsersTableArn'
+
+  AuditLogTableName:
+    Description: AuditLog table name
+    Value: !Ref AuditLogTable
+    Export:
+      Name: !Sub '${AWS::StackName}-AuditLogTableName'
+
+  AuditLogTableArn:
+    Description: AuditLog table ARN
+    Value: !GetAtt AuditLogTable.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-AuditLogTableArn'
+
+  AllTablesArns:
+    Description: ARNs of all DynamoDB tables
+    Value: !Sub |
+      Conversations: ${ConversationsTable.Arn}
+      Messages: ${MessagesTable.Arn}
+      Documents: ${DocumentsTable.Arn}
+      ApprovalQueue: ${ApprovalQueueTable.Arn}
+      Workflows: ${WorkflowsTable.Arn}
+      Users: ${UsersTable.Arn}
+      AuditLog: ${AuditLogTable.Arn}
+    Export:
+      Name: !Sub '${AWS::StackName}-AllTablesArns'

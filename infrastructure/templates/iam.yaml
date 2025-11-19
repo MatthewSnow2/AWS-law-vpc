@@ -1,0 +1,242 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'IAM roles and policies for AWS Legal Assistant Lambda and Step Functions'
+
+Parameters:
+  DynamoDBTablesArn:
+    Type: String
+    Description: ARN pattern for all DynamoDB tables (exported from dynamodb.yaml stack)
+
+  DocumentsBucketArn:
+    Type: String
+    Description: ARN of documents S3 bucket (exported from s3.yaml stack)
+
+  BedrockAgentL1Id:
+    Type: String
+    Description: Bedrock Agent L1 ID for Arn construction
+
+  BedrockAgentL2Id:
+    Type: String
+    Description: Bedrock Agent L2 ID for Arn construction
+
+  BedrockKnowledgeBaseId:
+    Type: String
+    Description: Bedrock Knowledge Base ID for Arn construction
+
+Resources:
+  # Lambda Execution Role
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: LambdaExecutionRole-LegalAssistant
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+      Tags:
+        - Key: Component
+          Value: LambdaExecution
+
+  # Lambda DynamoDB Policy
+  LambdaDynamoDBPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: LambdaDynamoDBAccess
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DynamoDBTableAccess
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:Query
+              - dynamodb:Scan
+              - dynamodb:BatchGetItem
+              - dynamodb:BatchWriteItem
+            Resource:
+              - !Sub '${DynamoDBTablesArn}'
+              - !Sub '${DynamoDBTablesArn}/index/*'
+          - Sid: DynamoDBStreamAccess
+            Effect: Allow
+            Action:
+              - dynamodb:GetRecords
+              - dynamodb:GetShardIterator
+              - dynamodb:DescribeStream
+              - dynamodb:ListStreams
+            Resource: !Sub '${DynamoDBTablesArn}/stream/*'
+      Roles:
+        - !Ref LambdaExecutionRole
+
+  # Lambda S3 Policy
+  LambdaS3Policy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: LambdaS3Access
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DocumentsBucketAccess
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:DeleteObject
+              - s3:ListBucket
+              - s3:GetObjectVersion
+            Resource:
+              - !Ref DocumentsBucketArn
+              - !Sub '${DocumentsBucketArn}/*'
+      Roles:
+        - !Ref LambdaExecutionRole
+
+  # Lambda Bedrock Policy
+  LambdaBedrockPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: LambdaBedrockAccess
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: InvokeBedrockAgents
+            Effect: Allow
+            Action:
+              - bedrock:InvokeAgent
+              - bedrock:InvokeAgentWithResponse
+            Resource:
+              - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:agent/${BedrockAgentL1Id}'
+              - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:agent/${BedrockAgentL2Id}'
+          - Sid: QueryKnowledgeBase
+            Effect: Allow
+            Action:
+              - bedrock:Retrieve
+              - bedrock:RetrieveAndGenerate
+            Resource:
+              - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${BedrockKnowledgeBaseId}'
+      Roles:
+        - !Ref LambdaExecutionRole
+
+  # Lambda Step Functions Policy
+  LambdaStepFunctionsPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: LambdaStepFunctionsAccess
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: StartStepFunctionExecutions
+            Effect: Allow
+            Action:
+              - states:StartExecution
+              - states:DescribeExecution
+              - states:GetExecutionHistory
+            Resource:
+              - !Sub 'arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:*'
+      Roles:
+        - !Ref LambdaExecutionRole
+
+  # Step Functions Execution Role
+  StepFunctionsExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: StepFunctionsExecutionRole-LegalAssistant
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Tags:
+        - Key: Component
+          Value: StepFunctionsExecution
+
+  # Step Functions Lambda Policy
+  StepFunctionsLambdaPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: StepFunctionsLambdaInvoke
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: InvokeLambdaFunctions
+            Effect: Allow
+            Action:
+              - lambda:InvokeFunction
+            Resource:
+              - !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:*-LegalAssistant*'
+      Roles:
+        - !Ref StepFunctionsExecutionRole
+
+  # Step Functions DynamoDB Policy
+  StepFunctionsDynamoDBPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: StepFunctionsDynamoDBAccess
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DynamoDBAccess
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:Query
+            Resource:
+              - !Sub '${DynamoDBTablesArn}'
+      Roles:
+        - !Ref StepFunctionsExecutionRole
+
+  # API Gateway Execution Role (for CloudWatch logs)
+  APIGatewayCloudWatchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: APIGatewayCloudWatchRole-LegalAssistant
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: apigateway.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/CloudWatchLogsFullAccess
+
+Outputs:
+  LambdaExecutionRoleArn:
+    Description: Lambda execution role ARN
+    Value: !GetAtt LambdaExecutionRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-LambdaExecutionRoleArn'
+
+  LambdaExecutionRoleName:
+    Description: Lambda execution role name
+    Value: !Ref LambdaExecutionRole
+    Export:
+      Name: !Sub '${AWS::StackName}-LambdaExecutionRoleName'
+
+  StepFunctionsExecutionRoleArn:
+    Description: Step Functions execution role ARN
+    Value: !GetAtt StepFunctionsExecutionRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-StepFunctionsExecutionRoleArn'
+
+  StepFunctionsExecutionRoleName:
+    Description: Step Functions execution role name
+    Value: !Ref StepFunctionsExecutionRole
+    Export:
+      Name: !Sub '${AWS::StackName}-StepFunctionsExecutionRoleName'
+
+  APIGatewayCloudWatchRoleArn:
+    Description: API Gateway CloudWatch role ARN
+    Value: !GetAtt APIGatewayCloudWatchRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-APIGatewayCloudWatchRoleArn'

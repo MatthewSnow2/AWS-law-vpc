@@ -1,0 +1,597 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'API Gateway for AWS Legal Assistant - REST API with 10 endpoints'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Environment name for resource naming
+
+  DocumentUploadHandlerArn:
+    Type: String
+    Description: ARN of Document Upload Handler Lambda (from lambda.yaml stack)
+
+  ChatMessageHandlerArn:
+    Type: String
+    Description: ARN of Chat Message Handler Lambda (from lambda.yaml stack)
+
+  WorkflowStatusHandlerArn:
+    Type: String
+    Description: ARN of Workflow Status Handler Lambda (from lambda.yaml stack)
+
+  ConversationListHandlerArn:
+    Type: String
+    Description: ARN of Conversation List Handler Lambda (from lambda.yaml stack)
+
+  ApprovalQueueHandlerArn:
+    Type: String
+    Description: ARN of Approval Queue Handler Lambda (from lambda.yaml stack)
+
+  APIGatewayCloudWatchRoleArn:
+    Type: String
+    Description: ARN of API Gateway CloudWatch role (from iam.yaml stack)
+
+Resources:
+  # ============================================================================
+  # API Gateway REST API
+  # ============================================================================
+  LegalAssistantApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub 'legal-assistant-api-${Environment}'
+      Description: REST API for Legal Assistant application
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+      BinaryMediaTypes:
+        - application/pdf
+        - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      Tags:
+        - Key: Component
+          Value: API
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================================================
+  # API Gateway Account Configuration (for CloudWatch logging)
+  # ============================================================================
+  ApiGatewayAccount:
+    Type: AWS::ApiGateway::Account
+    Properties:
+      CloudWatchRoleArn: !Ref APIGatewayCloudWatchRoleArn
+
+  # ============================================================================
+  # Lambda Permissions for API Gateway Invocation
+  # ============================================================================
+  DocumentUploadHandlerApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref DocumentUploadHandlerArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*'
+
+  ChatMessageHandlerApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatMessageHandlerArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*'
+
+  WorkflowStatusHandlerApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WorkflowStatusHandlerArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*'
+
+  ConversationListHandlerApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ConversationListHandlerArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*'
+
+  ApprovalQueueHandlerApiPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApprovalQueueHandlerArn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*'
+
+  # ============================================================================
+  # Root Resource
+  # ============================================================================
+  RootResourceMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !GetAtt LegalAssistantApi.RootResourceId
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: 200
+            ResponseTemplates:
+              application/json: '{"message": "Legal Assistant API - v1.0"}'
+      MethodResponses:
+        - StatusCode: 200
+
+  # ============================================================================
+  # /upload Resource (Document Upload)
+  # ============================================================================
+  UploadResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: upload
+
+  UploadMethodPost:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref UploadResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.header.Content-Type: true
+      RequestModels:
+        application/json: !Ref UploadRequestModel
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${DocumentUploadHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 400
+        - StatusCode: 500
+
+  # ============================================================================
+  # /messages Resource (Chat Messages)
+  # ============================================================================
+  MessagesResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: messages
+
+  MessagesMethodPost:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref MessagesResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      RequestModels:
+        application/json: !Ref MessageRequestModel
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatMessageHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 400
+        - StatusCode: 500
+
+  # ============================================================================
+  # /conversations Resource (List Conversations)
+  # ============================================================================
+  ConversationsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: conversations
+
+  ConversationsMethodGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ConversationsResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.querystring.userId: true
+        method.request.querystring.limit: false
+        method.request.querystring.lastEvaluatedKey: false
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ConversationListHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 400
+        - StatusCode: 500
+
+  # ============================================================================
+  # /conversations/{conversationId} Resource (Get Single Conversation)
+  # ============================================================================
+  ConversationIdResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !Ref ConversationsResource
+      PathPart: '{conversationId}'
+
+  ConversationIdMethodGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ConversationIdResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.conversationId: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ConversationListHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 404
+        - StatusCode: 500
+
+  # ============================================================================
+  # /workflow/{workflowId} Resource (Workflow Status)
+  # ============================================================================
+  WorkflowResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: workflow
+
+  WorkflowIdResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !Ref WorkflowResource
+      PathPart: '{workflowId}'
+
+  WorkflowIdMethodGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref WorkflowIdResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.workflowId: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WorkflowStatusHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 404
+        - StatusCode: 500
+
+  # ============================================================================
+  # /approval-queue Resource (Approval Queue Management)
+  # ============================================================================
+  ApprovalQueueResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: approval-queue
+
+  ApprovalQueueMethodGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ApprovalQueueResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.querystring.status: false
+        method.request.querystring.limit: false
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ApprovalQueueHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 400
+        - StatusCode: 500
+
+  ApprovalQueueMethodPut:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ApprovalQueueResource
+      HttpMethod: PUT
+      AuthorizationType: NONE
+      RequestModels:
+        application/json: !Ref ApprovalDecisionModel
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ApprovalQueueHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 400
+        - StatusCode: 500
+
+  # ============================================================================
+  # /approval-queue/{approvalId} Resource (Process Single Approval)
+  # ============================================================================
+  ApprovalQueueIdResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !Ref ApprovalQueueResource
+      PathPart: '{approvalId}'
+
+  ApprovalQueueIdMethodGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ApprovalQueueIdResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.approvalId: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ApprovalQueueHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 404
+        - StatusCode: 500
+
+  ApprovalQueueIdMethodPut:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ApprovalQueueIdResource
+      HttpMethod: PUT
+      AuthorizationType: NONE
+      RequestModels:
+        application/json: !Ref ApprovalDecisionModel
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ApprovalQueueHandlerArn}/invocations'
+      MethodResponses:
+        - StatusCode: 200
+        - StatusCode: 400
+        - StatusCode: 500
+
+  # ============================================================================
+  # Request Models (Schemas for Request Validation)
+  # ============================================================================
+  UploadRequestModel:
+    Type: AWS::ApiGateway::Model
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      Name: UploadRequest
+      ContentType: application/json
+      Schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        required:
+          - conversationId
+          - matterId
+          - fileName
+        properties:
+          conversationId:
+            type: string
+            description: Conversation ID for context
+          matterId:
+            type: string
+            description: Matter ID associated with document
+          fileName:
+            type: string
+            description: Original file name
+          fileContent:
+            type: string
+            format: binary
+            description: File content (base64 encoded or multipart)
+          documentType:
+            type: string
+            enum: ['contract', 'agreement', 'brief', 'memo', 'other']
+            description: Classification of document
+
+  MessageRequestModel:
+    Type: AWS::ApiGateway::Model
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      Name: MessageRequest
+      ContentType: application/json
+      Schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        required:
+          - conversationId
+          - userId
+          - messageContent
+        properties:
+          conversationId:
+            type: string
+            description: Conversation ID
+          userId:
+            type: string
+            description: User ID
+          matterId:
+            type: string
+            description: Matter ID (optional)
+          messageContent:
+            type: string
+            description: Message text content
+          intent:
+            type: string
+            enum: ['summarize', 'analyze', 'draft', 'review', 'search', 'general']
+            description: Message intent classification
+
+  ApprovalDecisionModel:
+    Type: AWS::ApiGateway::Model
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      Name: ApprovalDecision
+      ContentType: application/json
+      Schema:
+        $schema: http://json-schema.org/draft-07/schema#
+        type: object
+        required:
+          - approvalId
+          - decision
+        properties:
+          approvalId:
+            type: string
+            description: Approval item ID
+          decision:
+            type: string
+            enum: ['approved', 'rejected', 'requires_revision']
+            description: Approval decision
+          comments:
+            type: string
+            description: Optional comments on approval decision
+          revisedContent:
+            type: string
+            description: Revised content if revision requested
+
+  # ============================================================================
+  # Deployment and Stages
+  # ============================================================================
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - RootResourceMethod
+      - UploadMethodPost
+      - MessagesMethodPost
+      - ConversationsMethodGet
+      - ConversationIdMethodGet
+      - WorkflowIdMethodGet
+      - ApprovalQueueMethodGet
+      - ApprovalQueueMethodPut
+      - ApprovalQueueIdMethodGet
+      - ApprovalQueueIdMethodPut
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      Description: !Sub 'Deployment for ${Environment} environment'
+
+  ApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      StageName: !Ref Environment
+      DeploymentId: !Ref ApiDeployment
+      Description: !Sub '${Environment} stage'
+      CacheClusterEnabled: false
+      LoggingLevel: INFO
+      DataTraceEnabled: true
+      MetricsEnabled: true
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ============================================================================
+  # CloudWatch Log Group for API Gateway
+  # ============================================================================
+  ApiGatewayLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/apigateway/legal-assistant-${Environment}'
+      RetentionInDays: 30
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${LegalAssistantApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
+    Export:
+      Name: !Sub '${AWS::StackName}-ApiEndpoint'
+
+  ApiId:
+    Description: API Gateway REST API ID
+    Value: !Ref LegalAssistantApi
+    Export:
+      Name: !Sub '${AWS::StackName}-ApiId'
+
+  ApiRootId:
+    Description: API Gateway root resource ID
+    Value: !GetAtt LegalAssistantApi.RootResourceId
+    Export:
+      Name: !Sub '${AWS::StackName}-RootResourceId'
+
+  UploadResourceId:
+    Description: Upload resource ID for reference
+    Value: !Ref UploadResource
+    Export:
+      Name: !Sub '${AWS::StackName}-UploadResourceId'
+
+  MessagesResourceId:
+    Description: Messages resource ID for reference
+    Value: !Ref MessagesResource
+    Export:
+      Name: !Sub '${AWS::StackName}-MessagesResourceId'
+
+  ConversationsResourceId:
+    Description: Conversations resource ID for reference
+    Value: !Ref ConversationsResource
+    Export:
+      Name: !Sub '${AWS::StackName}-ConversationsResourceId'
+
+  ApprovalQueueResourceId:
+    Description: Approval Queue resource ID for reference
+    Value: !Ref ApprovalQueueResource
+    Export:
+      Name: !Sub '${AWS::StackName}-ApprovalQueueResourceId'
+
+  ApiDocumentation:
+    Description: API endpoints documentation
+    Value: !Sub |
+      Legal Assistant API Endpoints (${Environment}):
+
+      1. POST /upload - Upload legal documents
+         Request: multipart/form-data or JSON with base64 file
+         Response: { uploadId, s3Uri, documentId }
+
+      2. POST /messages - Send chat message
+         Request: { conversationId, userId, matterId, messageContent, intent }
+         Response: { messageId, timestamp, workflowId, response }
+
+      3. GET /conversations?userId=X - List user conversations
+         Query: userId (required), limit, lastEvaluatedKey
+         Response: { conversations[], lastEvaluatedKey }
+
+      4. GET /conversations/{conversationId} - Get conversation details
+         Params: conversationId
+         Response: { conversation, messages[], documents[] }
+
+      5. GET /workflow/{workflowId} - Get workflow status
+         Params: workflowId
+         Response: { workflow, currentStatus, executionHistory[] }
+
+      6. GET /approval-queue?status=X - List approval items
+         Query: status (optional), limit
+         Response: { approvalItems[], lastEvaluatedKey }
+
+      7. GET /approval-queue/{approvalId} - Get approval item details
+         Params: approvalId
+         Response: { approvalItem, relatedDocuments[] }
+
+      8. PUT /approval-queue - Bulk approval decision (update multiple)
+         Request: { approvalIds[], decision, comments }
+         Response: { updatedCount, failedItems[] }
+
+      9. PUT /approval-queue/{approvalId} - Process single approval
+         Params: approvalId
+         Request: { decision, comments, revisedContent }
+         Response: { approvalItem, workflowTriggered }
+
+      10. Base URL: https://${LegalAssistantApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}
