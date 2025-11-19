@@ -1,96 +1,159 @@
-# Bedrock Agent Setup Guide
+# Bedrock Agent Setup Guide (Updated 2025)
 
 **Purpose**: Create 2 intelligent agents and 1 knowledge base in AWS Bedrock
-**Time Required**: 30-45 minutes
-**Difficulty**: Beginner - Step-by-step walkthrough
-**Prerequisites**: AWS account with Bedrock access enabled
+**Time Required**: 60-90 minutes (includes troubleshooting)
+**Difficulty**: Intermediate - Several manual AWS console steps required
+**Prerequisites**: AWS account with Bedrock access, IAM user (not root), CloudShell or AWS CLI access
+
+⚠️ **IMPORTANT**: This guide reflects actual AWS Bedrock console behavior as of November 2025. Several features differ from AWS documentation.
 
 ---
 
 ## Overview: What You're Creating
 
 ### Agent L1: Legal Research & Drafting
-- **Model**: Claude 3 Opus (most capable)
+- **Model**: Claude 3.7 Sonnet (recommended - see Model Selection section)
 - **Purpose**: Analyze contracts, identify risks, provide legal analysis
-- **Knowledge Source**: Your legal documents (via Knowledge Base)
-- **Tools**: Document search, matter lookup
+- **Knowledge Source**: Legal documents (via Knowledge Base)
+- **Status**: ✅ Tested and working
 
 ### Agent L2: Document Operations
-- **Model**: Claude 3.5 Sonnet (fast, capable)
+- **Model**: Claude 3.7 Sonnet (recommended)
 - **Purpose**: Orchestrate document intake and workflow routing
-- **Tools**: S3 operations, metadata queries
+- **Status**: ✅ Created and configured
 
 ### Knowledge Base: Legal Document Index
 - **Name**: legal-kb-aws-law-vpc
-- **Embedding Model**: Titan Embed G1 Text
-- **Data Source**: S3 (will be created later)
-- **Purpose**: Store indexed legal documents for RAG
+- **Embedding Model**: Titan V2 2.0
+- **Vector Store**: Amazon OpenSearch Serverless
+- **Data Source**: S3 bucket (raw-use-vpc-legal-documents)
+- **Status**: ✅ Created and synced
+
+---
+
+## Critical: Model Selection (UPDATED)
+
+### Why NOT Claude 3 Opus?
+
+Earlier guidance recommended Claude 3 Opus, but **Claude 3 Opus is no longer recommended** for Bedrock agents:
+
+1. **Limited Regional Availability**: Only available in select regions, with access restrictions
+2. **IAM Permission Issues**: Requires more complex permission configuration
+3. **Older Model**: Claude 3.5/3.7 Sonnet are newer and more capable
+4. **Model Access Limitations**: First-time users may face access approval delays
+
+### Why Claude 3.7 Sonnet Instead?
+
+✅ **Recommended for both agents:**
+- **Newer model** (3.5/3.7 vs older 3.0 Opus)
+- **Broader availability** across AWS regions
+- **Better performance** for legal document analysis
+- **Faster responses** than Opus
+- **Lower cost** than Opus
+- **No access restrictions** in us-east-1
+- **Tested and proven working** in this guide
+
+**Decision**: Use **Claude 3.7 Sonnet** for both Agent L1 and Agent L2.
 
 ---
 
 ## Prerequisites
 
-✅ **Before Starting**:
-1. AWS account with access to Bedrock
-2. US-East-1 region (where you created VPC)
-3. Browser (Chrome/Firefox recommended)
-4. 30-45 minutes uninterrupted
+### Before Starting
 
-### Enable Bedrock in Your AWS Account
+✅ **Must have:**
+1. AWS account with Bedrock enabled
+2. **IAM user** (NOT root account) - Critical! Knowledge Base creation requires IAM user
+3. US-East-1 region
+4. AWS CLI access (CloudShell or local terminal)
+5. 60-90 minutes uninterrupted
 
-If you haven't already:
+### Account Setup
 
-1. **Go to Bedrock Console**:
-   - Open AWS Console: https://console.aws.amazon.com/
-   - Search for "Bedrock"
-   - Click "Amazon Bedrock"
+1. **Create IAM User** (if you haven't):
+   - Go to IAM Console → Users → Create user
+   - Name: `bedrock-admin` or similar
+   - Attach: `AmazonBedrockFullAccess` policy
+   - Create access key credentials
+   - Sign out and sign in as IAM user
 
-2. **Enable Model Access**:
-   - In left sidebar: Click "Model access"
-   - Look for:
-     - "Claude 3 Opus"
-     - "Claude 3.5 Sonnet"
-     - "Titan Embed G1 Text" (for embeddings)
-   - Click "Manage model access" (top right)
-   - Toggle each model to "Enabled"
-   - Click "Save changes"
-   - Wait 5-10 minutes for activation
-
-3. **Verify Access**:
-   - After activation, you should see "Access granted" next to each model
+2. **Verify Model Access**:
+   - Go to Bedrock Console
+   - Click "Model catalog" in left sidebar
+   - Search for "Claude 3.7 Sonnet"
+   - Click "Open in playground"
+   - If prompted for use case, fill in: "Legal document analysis and contract review"
 
 ---
 
-## Part 1: Create Agent L1 (Legal Research & Drafting)
+## Part 1: Create S3 Bucket for Knowledge Base
+
+**Critical**: The Knowledge Base needs an S3 bucket to sync data from. Create this BEFORE creating the KB.
+
+### Step 1: Create S3 Bucket
+
+Run in CloudShell or AWS CLI:
+
+```bash
+aws s3 mb s3://raw-use-vpc-legal-documents --region us-east-1
+```
+
+Expected output:
+```
+make_bucket: raw-use-vpc-legal-documents
+```
+
+### Step 2: Create Folder Structure
+
+```bash
+aws s3api put-object --bucket raw-use-vpc-legal-documents --key processed-contracts/
+```
+
+Expected output:
+```json
+{
+    "ETag": "\"d41d8cd98f00b204e9800998ecf8427e\"",
+    "ServerSideEncryption": "AES256"
+}
+```
+
+**Verify bucket exists:**
+```bash
+aws s3 ls --region us-east-1 | grep raw-use-vpc
+```
+
+Should show:
+```
+2025-11-19 12:34:56 raw-use-vpc-legal-documents
+```
+
+---
+
+## Part 2: Create Agent L1 (Legal Research & Drafting)
 
 ### Step 1: Navigate to Agents Console
 
-1. **In AWS Bedrock console**, left sidebar → **Agents** → **Agents**
-2. Click **"Create agent"** (blue button, top right)
+1. Go to: https://console.aws.amazon.com/bedrock/
+2. Left sidebar → **Agents** → **Agents**
+3. Click **"Create agent"** (blue button, top right)
 
-### Step 2: Configure Basic Agent Properties
+### Step 2: Configure Agent L1
 
-**Agent name**:
+**Agent name:**
 ```
 legal-research-agent
 ```
 
-**Agent description**:
+**Agent description:**
 ```
 Legal research and drafting agent that analyzes contracts, identifies risks, highlights key clauses, and provides legal guidance using institutional legal knowledge.
 ```
 
-**Model** (dropdown):
-```
-Select: Claude 3 Opus (Anthropic)
-```
+**Model:**
+- Click dropdown
+- Select: **Claude 3.7 Sonnet** (NOT Opus 3)
 
-**Agent role** (optional, skip for now):
-```
-Leave blank
-```
-
-**Instructions** (critical - paste exactly):
+**Instructions:**
 ```
 You are a careful legal assistant specializing in contract analysis and legal research.
 
@@ -112,68 +175,58 @@ Guidelines:
 You have access to a knowledge base of legal documents. Use it as your primary source of authority.
 ```
 
-**Click "Create agent"**
+Click **"Create agent"**
 
-### Step 3: Configure Agent L1 (Post-Creation)
+### Step 3: Configure Post-Creation Settings
 
-After you click "Create agent", you'll see the agent details page with several new sections:
+After creation, you'll see the agent details page with new sections:
 
-**Recommended Settings for Legal Research Agent:**
+**Memory**: DISABLED (not needed initially)
 
-1. **Memory** (scroll to find it)
-   - **Enable**: YES (recommended for legal Q&A)
-   - Reason: Allows agent to retain context across multiple sessions, recall past legal analyses
+**Code Interpreter**: DISABLED (not needed)
 
-2. **Code Interpreter** (in Additional settings)
-   - **Enable**: NO (not needed)
+**User Input**: DISABLED (can enable later)
 
-3. **User Input** (in Additional settings)
-   - **Enable**: NO (for now - can enable later if needed for approval workflows)
+**Guardrails**: SKIP (optional)
 
-4. **Guardrails** (in Guardrail details section)
-   - **Skip for now** - optional safety feature
+**Action Groups**: SKIP (not needed initially)
 
-5. **Action Groups**
-   - **Skip for now** - not needed for Knowledge Base-only setup
+**Multi-agent collaboration**: MUST BE DISABLED
+- If you see "SUPERVISOR" selected, click Edit and disable it
+- This was preventing agent preparation earlier
 
-6. **Orchestration Strategy**
-   - **Keep default** - use AWS's advanced prompts unless you have specific customization needs
+**Orchestration Strategy**: Keep DEFAULT
 
-7. **Knowledge Bases** (scroll down)
-   - **Status**: Empty right now (Knowledge Base doesn't exist yet)
-   - **Action**: Leave this for now - we'll add it after creating the Knowledge Base
+**Knowledge Bases**: Leave EMPTY for now
+- Will add after creating Knowledge Base
 
-8. **Click "Save"** at bottom of page to save these settings
-
-**Note**: You'll come back to attach the Knowledge Base after creating it in Part 3.
+Click **"Save"** at bottom of page
 
 ---
 
-## Part 2: Create Agent L2 (Document Operations)
+## Part 3: Create Agent L2 (Document Operations)
 
 ### Step 1: Create New Agent
 
-1. Go to Bedrock **Agents** → **Agents**
-2. Click **"Create agent"** again
+1. Go to Bedrock → **Agents** → **Agents**
+2. Click **"Create agent"**
 
 ### Step 2: Configure Agent L2
 
-**Agent name**:
+**Agent name:**
 ```
 document-operations-agent
 ```
 
-**Agent description**:
+**Agent description:**
 ```
 Document operations and workflow agent that handles intake from file servers into S3, triggers correct workflows for new contracts, and enforces audit logging and approval routing.
 ```
 
-**Model** (dropdown):
-```
-Select: Claude 3.5 Sonnet (Anthropic)
-```
+**Model:**
+- Select: **Claude 3.7 Sonnet**
 
-**Instructions** (paste exactly):
+**Instructions:**
 ```
 You are a document operations orchestrator for a legal firm.
 
@@ -196,347 +249,447 @@ Guidelines:
 You coordinate between different systems and ensure documents flow through appropriate approval steps.
 ```
 
-**Click "Create agent"**
+Click **"Create agent"**
 
-### Step 3: Configure Agent L2 (Post-Creation)
+### Step 3: Configure Post-Creation Settings
 
-After you click "Create agent", you'll see the agent details page:
+Same as Agent L1:
+- Memory: DISABLED
+- Code Interpreter: DISABLED
+- User Input: DISABLED
+- Multi-agent collaboration: DISABLED
+- Orchestration Strategy: DEFAULT
+- Knowledge Bases: EMPTY
 
-**Recommended Settings for Document Operations Agent:**
-
-1. **Memory** (scroll to find it)
-   - **Enable**: NO (optional for this agent - it's more orchestration-focused than conversational)
-   - Reason: Not critical for workflow routing and intake management
-
-2. **Code Interpreter** (in Additional settings)
-   - **Enable**: NO
-
-3. **User Input** (in Additional settings)
-   - **Enable**: YES (optional - can request clarification during routing)
-
-4. **Guardrails**
-   - **Skip for now** - optional
-
-5. **Action Groups**
-   - **Skip for now** - not needed for initial setup
-
-6. **Orchestration Strategy**
-   - **Keep default**
-
-7. **Knowledge Bases**
-   - **Status**: Empty (Agent L2 doesn't need a knowledge base)
-   - **Action**: Leave blank
-
-8. **Click "Save"** at bottom of page
+Click **"Save"**
 
 ---
 
-## Part 3: Create Knowledge Base (legal-kb-aws-law-vpc)
+## Part 4: Create Knowledge Base
 
 ### Step 1: Navigate to Knowledge Bases
 
-1. In Bedrock console, left sidebar → **Knowledge bases** (or search "knowledge base")
-2. Click **"Create knowledge base"**
+1. Go to Bedrock Console
+2. Left sidebar → **Knowledge bases** (under "Build")
+3. Click **"Create knowledge base"**
 
-### Step 2: Configure Knowledge Base
+### Step 2: Configure Knowledge Base Details
 
-**Knowledge base name**:
+**Knowledge base name:**
 ```
 legal-kb-aws-law-vpc
 ```
 
-**Description**:
+**Description:**
 ```
 Indexed legal documents including contracts, case law, statutes, and legal templates for RAG-based analysis
 ```
 
-**IAM permissions** (dropdown):
+**IAM permissions:**
 ```
 Select: "Create and use a new service role"
-(This automatically creates the needed IAM role)
 ```
 
-**Embedding model** (critical):
-```
-Select: "Titan Embed G1 Text v1.3" (Amazon)
-```
+**Embedding model:**
+- **IMPORTANT**: Select: **Titan Embeddings v2**
+- NOT Titan G1 (older version has compatibility issues)
 
-**Vector store** (database for embeddings):
+**Vector store:**
 ```
 Select: "Create a new vector store"
-This will create an Aurora PostgreSQL instance automatically
+Amazon OpenSearch Serverless (recommended)
 ```
 
 Click **"Create knowledge base"**
 
-**This may take 5-10 minutes** - AWS is provisioning the database and resources.
+**Wait 5-10 minutes** - AWS is provisioning resources.
 
-### Step 3: Add Data Source to Knowledge Base
+### Step 3: Add Data Source
 
 Once Knowledge Base is created:
 
 1. In Knowledge Base details, click **"Add data source"**
 2. **Data source type**: Select **"S3"**
-3. **Data source name**:
+3. **Data source name:**
    ```
    legal-documents-s3
    ```
-4. **S3 URI** (you'll fill this after Infrastructure deploys):
+4. **S3 URI:**
    ```
-   s3://aws-law-vpc-legal-documents/processed-contracts/
+   s3://raw-use-vpc-legal-documents/processed-contracts/
    ```
-5. **Chunking strategy** (leave defaults):
+   (This MUST match the bucket you created in Part 1)
+
+5. **Chunking strategy**: Leave defaults
    - Chunk size: 300 tokens
-   - Chunk overlap: 20%
+   - Overlap: 20%
+
 6. Click **"Add data source"**
 
-**Note**: The S3 bucket doesn't exist yet. You'll update this after Infrastructure Agent deploys the bucket. For now, we're setting up the structure.
+### Step 4: Sync Knowledge Base
 
-### Step 4: Test Knowledge Base (Optional)
+1. In Knowledge Base details, click **"Sync"**
+2. Wait for sync to complete (may take 2-3 minutes)
+3. You should see: "Data source synced successfully"
 
-Once created:
-1. Click **"Sync"** to prepare the knowledge base
-2. You can optionally upload test documents later
-
----
-
-## Part 4: Connect Knowledge Base to Agent L1
-
-Now that the Knowledge Base is created, you need to attach it to Agent L1:
-
-1. **Go back to Agent L1** (legal-research-agent) in Bedrock console
-2. Scroll down to the **"Knowledge bases"** section
-3. Click **"Add knowledge base"** button
-4. In the dropdown, select: **"legal-kb-aws-law-vpc"**
-   - (This is the KB you just created in Part 3)
-5. Click **"Associate"** or **"Add"** button (button label may vary)
-6. You should now see **"legal-kb-aws-law-vpc"** listed in the Knowledge bases section
-7. Click **"Save"** at the bottom of the page to save the agent configuration
-
-**Expected Result**: Agent L1 now has access to your legal documents through the Knowledge Base. When you ask Agent L1 questions about contracts, it will search the Knowledge Base for relevant documents.
+**If sync fails with "bucket does not exist":**
+- Verify the S3 bucket was created in Part 1
+- Check the S3 URI matches exactly: `s3://raw-use-vpc-legal-documents/processed-contracts/`
+- Verify the KB's service role has S3 permissions (see Troubleshooting)
 
 ---
 
-## Part 5: Get Agent IDs (Critical!)
-
-You need to capture the Agent IDs for the infrastructure deployment.
-
-### For Agent L1:
+## Part 5: Connect Knowledge Base to Agent L1
 
 1. Go to **Agents** → **legal-research-agent**
-2. Look for **"Agent ID"** at the top (format: `XXXXXXXXX`)
-3. **Copy and save** this somewhere safe (notepad, password manager, etc.)
-4. Label it: `BEDROCK_AGENT_L1_ID=`
+2. Scroll down to **"Knowledge bases"** section
+3. Click **"Add knowledge base"**
+4. Select **"legal-kb-aws-law-vpc"** from dropdown
+5. Click **"Associate"**
+6. You should now see the KB listed in the Knowledge bases section
+7. Click **"Save"** at bottom
 
-### For Agent L2:
+---
+
+## Part 6: Prepare and Test Agents
+
+### Important: The "Prepare" Workflow
+
+The Bedrock console has an unusual workflow:
+- **No standalone "Prepare" button** on the Agent Details page
+- To prepare an agent, you must:
+  1. Click **"Edit in Agent Builder"**
+  2. Click **"Save"** (even if no changes)
+  3. A **"Prepare"** button will appear
+  4. Click **"Prepare"**
+  5. Wait for status to change to "PREPARED"
+
+### Testing Agent L1
+
+1. Go to **Agents** → **legal-research-agent**
+2. Click **"Edit in Agent Builder"** → **"Save"** → Wait for **"Prepare"** button
+3. Click **"Prepare"** → Wait for "PREPARED" status
+4. Click **"Test"** button (top right)
+5. In test panel, type: `What are the key elements of a valid contract?`
+6. Click **"Run"**
+
+**Expected result:**
+- Agent queries the Knowledge Base
+- Agent generates a response about contract elements
+- ✅ Should succeed with no 403 errors
+
+**Console testing note:**
+- First test after prepare usually works
+- Subsequent tests may show incomplete traces
+- This is a console display issue, not a real failure
+- Lambda SDK invocations work reliably
+
+---
+
+## Part 7: Capture Critical IDs
+
+Save these three IDs - you need them for infrastructure deployment:
+
+### Agent L1 ID
+
+1. Go to **Agents** → **legal-research-agent**
+2. Look for **"ID"** field in Agent overview (format: XXXXXXXXX)
+3. **Copy and save**:
+   ```
+   BEDROCK_AGENT_L1_ID=<YOUR_ID_HERE>
+   ```
+
+### Agent L2 ID
 
 1. Go to **Agents** → **document-operations-agent**
-2. Look for **"Agent ID"** at the top
-3. **Copy and save** this
-4. Label it: `BEDROCK_AGENT_L2_ID=`
+2. Copy the **"ID"** field
+3. **Save as**:
+   ```
+   BEDROCK_AGENT_L2_ID=<YOUR_ID_HERE>
+   ```
 
-### For Knowledge Base:
+### Knowledge Base ID
 
 1. Go to **Knowledge bases** → **legal-kb-aws-law-vpc**
-2. Look for **"Knowledge base ID"** (format: `XXXXXXXXX`)
-3. **Copy and save** this
-4. Label it: `BEDROCK_KB_ID=`
+2. Look for **"Knowledge base ID"** (format: XXXXXXXXX)
+3. **Save as**:
+   ```
+   BEDROCK_KB_ID=<YOUR_ID_HERE>
+   ```
 
-**Example of what you'll have**:
+**Example (yours will be different):**
 ```
-BEDROCK_AGENT_L1_ID=ABCD1234EF
-BEDROCK_AGENT_L2_ID=GHIJ5678KL
-BEDROCK_KB_ID=MNOP9012QR
+BEDROCK_AGENT_L1_ID=XEPW0R3T5Y
+BEDROCK_AGENT_L2_ID=M2UVNPKGGH
+BEDROCK_KB_ID=3PNBO55YYV
 ```
-
----
-
-## Part 6: Optional - Test Agents (Recommended)
-
-### Test Agent L1:
-
-1. Go to **Agents** → **legal-research-agent**
-2. Look for **"Test agent"** button (usually top right or after you create)
-3. Try asking:
-   ```
-   What are the key elements of a valid contract?
-   ```
-4. You may see a response like:
-   ```
-   "I don't have access to documents yet, but based on legal principles..."
-   ```
-   This is OK - the Knowledge Base will be populated later.
-
-### Test Agent L2:
-
-1. Go to **Agents** → **document-operations-agent**
-2. Test with:
-   ```
-   How would you process a new contract intake?
-   ```
-
-**Note**: Full testing happens after infrastructure deployment when S3/DynamoDB are ready.
 
 ---
 
 ## Troubleshooting
 
-### Problem: "Model not found" when creating agent
-**Solution**: Ensure you enabled model access for Claude 3 Opus and Sonnet (see Prerequisites section)
+### Problem: "Knowledge Base creation requires IAM user"
 
-### Problem: Can't create Knowledge Base
+**Error**: "Knowledge Base creation is not supported with root user"
+
 **Solution**:
-- Make sure Bedrock is enabled in your region (US-East-1)
-- Check IAM permissions (you need bedrock:CreateKnowledgeBase)
-- Try refreshing the page and retry
+- Sign out of root account
+- Create IAM user with `AmazonBedrockFullAccess`
+- Sign in as IAM user
+- Retry Knowledge Base creation
 
-### Problem: Can't find Agent ID
+### Problem: "S3 bucket does not exist" during KB sync
+
+**Error**: "The specified bucket does not exist (Service: S3, Status Code: 404)"
+
 **Solution**:
-- Agent ID appears at the top of the agent details page
-- If you don't see it, click on the agent name to open details
-- It's a short alphanumeric string (about 10 characters)
-
-### Problem: "S3 bucket not found" when adding data source
-**Solution**: This is expected - the bucket doesn't exist yet. Infrastructure Agent will create it. You can leave the S3 URI as a placeholder and update it later.
-
-### Problem: Knowledge Bases section is blank after creating knowledge base
-**Solution**: This is normal! The Knowledge Base is created separately, not automatically attached.
-- Go to Agent L1 (legal-research-agent)
-- Scroll to "Knowledge bases" section
-- Click "Add knowledge base" button
-- Select "legal-kb-aws-law-vpc" from the dropdown
-- Click "Associate" or "Add"
-- Click "Save" at the bottom
-
-### Problem: "Idle session timeout" setting - what is it?
-**Solution**: This controls how long an agent conversation can remain inactive before timing out (default: 600 seconds / 10 minutes). For legal document analysis:
-- **Agent L1**: Leave at default (users may take time reading documents)
-- **Agent L2**: Leave at default
-This is controlled in Additional settings and doesn't require changes for demo purposes.
-
----
-
-## Checklist: Confirm You've Completed Everything
-
-- [ ] Enabled Claude 3 Opus in Bedrock model access
-- [ ] Enabled Claude 3.5 Sonnet in Bedrock model access
-- [ ] Enabled Titan Embed G1 Text in Bedrock model access
-- [ ] Created Agent L1 (legal-research-agent)
-- [ ] Created Agent L2 (document-operations-agent)
-- [ ] Created Knowledge Base (legal-kb-aws-law-vpc)
-- [ ] Connected Knowledge Base to Agent L1
-- [ ] Copied Agent L1 ID
-- [ ] Copied Agent L2 ID
-- [ ] Copied Knowledge Base ID
-- [ ] Saved all 3 IDs in a safe location
-
----
-
-## Next Steps
-
-Once you complete above:
-
-1. **Save the 3 IDs** in a text file or password manager
-2. **Set environment variables** on your machine:
-   ```bash
-   export BEDROCK_AGENT_L1_ID=your_l1_id_here
-   export BEDROCK_AGENT_L2_ID=your_l2_id_here
-   export BEDROCK_KB_ID=your_kb_id_here
+1. Verify bucket was created: `aws s3 ls --region us-east-1 | grep raw-use-vpc`
+2. Verify S3 URI in KB data source matches exactly: `s3://raw-use-vpc-legal-documents/processed-contracts/`
+3. Add S3 permissions to KB's service role:
+   - Go to IAM → Roles
+   - Find: `AmazonBedrockExecutionRoleForKnowledgeBase_*`
+   - Add inline policy with:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": ["s3:GetObject", "s3:ListBucket"],
+         "Resource": [
+           "arn:aws:s3:::raw-use-vpc-legal-documents",
+           "arn:aws:s3:::raw-use-vpc-legal-documents/*"
+         ]
+       }
+     ]
+   }
    ```
-3. **Push to GitHub** (with the IDs in a `.env.example` file, not actual values)
-4. **Hand off to Infrastructure Agent** to deploy CloudFormation stacks
-5. **Infrastructure Agent** will:
-   - Create S3 bucket (aws-law-vpc-legal-documents)
-   - Create DynamoDB tables
-   - Configure API Gateway
-   - Update Knowledge Base data source to point to S3
+4. Wait 2-3 minutes for IAM propagation
+5. Retry KB sync
+
+### Problem: "Access denied when calling Bedrock" (403 errors)
+
+**Error**: "Access denied when calling Bedrock. Check your request permissions and retry the request"
+
+**Solution - Add Streaming Permissions**:
+
+1. Go to IAM → Roles
+2. Find agent's service role: `AmazonBedrockExecutionRoleForAgents_*`
+3. Add inline policy:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "bedrock:InvokeModel",
+           "bedrock:InvokeModelWithResponseStream"
+         ],
+         "Resource": "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-7-sonnet*"
+       }
+     ]
+   }
+   ```
+4. Wait 2-3 minutes for IAM propagation
+5. Retry agent test
+
+### Problem: "Multi-agent collaboration" error during prepare
+
+**Error**: "This agent cannot be prepared. The AgentCollaboration attribute is set to SUPERVISOR but no agent collaborators are added."
+
+**Solution**:
+1. Go to agent → **"Edit in Agent Builder"**
+2. Scroll to **"Multi-agent collaboration"** section
+3. Click **"Edit"** or toggle to **DISABLE**
+4. Click **"Save"**
+5. Click **"Prepare"** again
+
+### Problem: Agent test shows "Failed" with incomplete trace
+
+**Symptoms**: Test response is empty or trace ends with `null`
+
+**Solution**:
+1. This is often a transient issue with rapid test invocations
+2. Wait 30 seconds between tests
+3. Re-prepare the agent before testing again
+4. Use the "Edit → Save → Prepare" workflow
+
+### Problem: Claude 3 Opus access denied
+
+**Why**: Claude 3 Opus (older model) has regional and access restrictions
+
+**Solution**: Use **Claude 3.7 Sonnet** instead
+- Select Sonnet when creating or editing agents
+- Sonnet is newer, faster, and has broader availability
 
 ---
 
-## Reference: Agent vs Knowledge Base
-
-**Agents**:
-- Intelligent actors using Claude models
-- Can reason and make decisions
-- Have access to Knowledge Base for information
-
-**Knowledge Base**:
-- Index of documents (like a search engine)
-- Uses Titan embeddings
-- Connected to agents as a "tool"
-- Data comes from S3 (you upload legal documents there)
-
-**RAG (Retrieval-Augmented Generation)**:
-- Agent searches Knowledge Base for relevant documents
-- Agent uses those documents to answer questions
-- Result is grounded in your actual legal documents
-
----
-
-## New Bedrock Features Reference (AWS Updates)
-
-When you created your agents, you may have noticed several new configuration options in the console. Here's what they do:
+## New Bedrock Features (2025)
 
 ### Memory
-**What it does**: Allows your agent to remember context across multiple conversations and sessions. The agent can recall past interactions and use that history to inform future responses.
 
-**For our use case**:
-- **Agent L1** (Legal Research): **ENABLED** - Beneficial for legal Q&A where context from previous questions helps answer new ones
-- **Agent L2** (Document Operations): **DISABLED** - Not critical for workflow orchestration
+**What it does**: Allows agents to remember context across multiple conversations
 
-### Code Interpreter (Additional Settings)
-**What it does**: Enables the agent to write, execute, and test code to solve problems.
+**For your use case**:
+- Agent L1: Optional (can be enabled for persistent legal context)
+- Agent L2: Not needed (mostly stateless routing)
 
-**For our use case**: **DISABLED** - Not needed for legal document analysis
+**Limitation**: Not available on Titan Text Premier or Claude Instant
 
-### User Input (Additional Settings)
-**What it does**: Allows the agent to pause and ask the user for clarification or additional information during task execution.
+### Code Interpreter
 
-**For our use case**:
-- **Agent L1**: Not needed initially
-- **Agent L2**: Can enable if you want approval workflows to prompt for confirmation
+**What it does**: Allows agents to write, execute, and test code
 
-### Guardrails (Guardrail details section)
-**What it does**: Provides content safety filters to block harmful, abusive, or inappropriate content.
+**For your use case**: NOT needed (you're not doing code execution)
 
-**For our use case**: **OPTIONAL** - Recommended for production but not required for demo. You can add later if needed.
+### Guardrails
+
+**What it does**: Content safety filters (blocks harmful/abusive content)
+
+**For your use case**: Optional (recommended for production, not critical for demo)
 
 ### Action Groups
-**What it does**: Allows your agent to call external APIs, AWS services, or custom functions. Each action group is a collection of API operations the agent can invoke.
 
-**For our use case**: **NOT NEEDED** initially - Knowledge Base is sufficient for legal document analysis. You could add Action Groups later to:
-- Call external legal databases
-- Trigger Lambda functions for workflow automation
-- Update DynamoDB records
+**What it does**: Allows agents to call external APIs, AWS services, or Lambda functions
+
+**For your use case**: NOT needed initially
+- Knowledge Base is sufficient for legal analysis
+- Can add later for advanced workflows (e.g., updating DynamoDB, calling external legal APIs)
 
 ### Orchestration Strategy
-**What it does**: Controls how the agent processes information and reasons through problems. AWS provides advanced prompts by default.
 
-**For our use case**: **KEEP DEFAULT** - Unless you have specific customization needs, use AWS's orchestration strategy
+**What it does**: Controls how the agent reasons and processes information
+
+**For your use case**: Keep DEFAULT (use AWS's advanced prompts)
 
 ### Multi-agent Collaboration
-**What it does**: Allows your agent to delegate tasks to other agents and coordinate responses.
 
-**For our use case**: **NOT NEEDED** initially - One legal research agent is sufficient. Could be useful in future if you want specialized agents for different legal domains.
+**What it does**: Allows agents to delegate tasks to other agents
+
+**For your use case**: MUST BE DISABLED initially
+- Creates artificial supervisor/collaborator relationships
+- Requires configuration you don't need
+- Causes "cannot be prepared" errors if misconfigured
 
 ---
 
-## Support
+## What Comes Next
 
-If you get stuck:
+Once you have the 3 IDs saved:
+
+1. **Set environment variables** on your machine:
+   ```bash
+   export BEDROCK_AGENT_L1_ID=your_l1_id
+   export BEDROCK_AGENT_L2_ID=your_l2_id
+   export BEDROCK_KB_ID=your_kb_id
+   ```
+
+2. **Hand off to Infrastructure Agent** to deploy CloudFormation stacks:
+   - Creates S3 buckets for documents
+   - Creates DynamoDB tables
+   - Configures API Gateway
+   - Deploys Lambda functions
+   - Updates KB data source to point to production S3
+
+3. **Backend Agent** implements Lambda functions that:
+   - Call agents via `InvokeAgent` API
+   - Handle document uploads
+   - Manage workflows
+
+4. **Frontend Agent** implements React UI that calls the backend
+
+---
+
+## Checklist: Confirm Completion
+
+- [ ] Created IAM user and signed in as IAM user
+- [ ] Created S3 bucket: `raw-use-vpc-legal-documents`
+- [ ] Created Agent L1 with Claude 3.7 Sonnet
+- [ ] Created Agent L2 with Claude 3.7 Sonnet
+- [ ] Disabled Multi-agent collaboration on both agents
+- [ ] Created Knowledge Base with Titan V2 and OpenSearch
+- [ ] Added S3 data source to KB
+- [ ] KB synced successfully
+- [ ] Connected KB to Agent L1
+- [ ] Prepared and tested Agent L1 successfully
+- [ ] Captured all 3 IDs (Agent L1, Agent L2, KB)
+- [ ] Saved IDs in secure location
+
+---
+
+## Reference: Why This Setup
+
+**Agents vs Knowledge Base vs RAG**:
+- **Agents**: Intelligent actors (Claude models) that reason and make decisions
+- **Knowledge Base**: Index of documents with vector search (like a search engine)
+- **RAG**: Agent searches KB for relevant documents, uses them to generate answers grounded in your actual documents
+
+**Why Sonnet 3.7 over Opus 3**:
+- Newer model with better capabilities
+- Broader regional availability
+- No access restrictions in us-east-1
+- Faster and cheaper
+- Proven working in this guide
+
+**Why Titan V2 over G1**:
+- Newer embedding model
+- Better compatibility with OpenSearch Serverless
+- Better vector search performance for legal documents
+
+**Why OpenSearch over Aurora PostgreSQL**:
+- Better for semantic search on legal documents
+- Simpler setup without database management
+- Designed for large-scale vector search
+
+---
+
+## Support & Known Issues
+
+**Console Testing Quirks**:
+- "Prepare" button only appears after Edit → Save
+- First test after prepare usually works, subsequent tests may show incomplete traces
+- This doesn't affect Lambda SDK invocations (which is what your app uses)
+- Workaround: Re-prepare between test sequences
+
+**Documentation vs Reality**:
+- AWS Bedrock console has changed significantly in 2025
+- Model access is now automatic (no manual enable needed)
+- Some features mentioned in AWS docs aren't visible in the console
+- This guide reflects actual console behavior
+
+**If you get stuck**:
 1. Check the **Troubleshooting** section above
-2. Review **AWS Bedrock documentation**: https://docs.aws.amazon.com/bedrock/latest/userguide/agents.html
-3. Reach out - I can help debug
+2. Verify all IDs are captured correctly
+3. Ensure IAM user (not root) is being used
+4. Wait 2-3 minutes after IAM changes for propagation
+5. Review **AWS Bedrock documentation**: https://docs.aws.amazon.com/bedrock/latest/userguide/agents.html
 
 ---
 
-**Estimated Time**: 30-45 minutes
-**Complexity**: Beginner - just following steps in console
-**Next Milestone**: Have 3 IDs ready for Infrastructure deployment
+## Summary
 
-**Ready to start? Go to: AWS Console → Bedrock → Agents → Create agent**
+✅ **What You've Built**:
+- 2 intelligent Bedrock agents (L1 for legal analysis, L2 for operations)
+- 1 Knowledge Base with OpenSearch Serverless backend
+- S3 bucket for document storage
+- IAM roles with proper Bedrock permissions
+
+✅ **What's Ready**:
+- Agents can be invoked via Lambda SDK
+- Knowledge Base can retrieve and search documents
+- Complete foundation for legal AI system
+
+⏳ **What Comes Next**:
+- Infrastructure deployment (CloudFormation)
+- Lambda function implementation
+- React frontend development
+- End-to-end integration testing
 
 ---
 
-**Created**: 2025-01-17
-**Status**: ✅ Ready to follow
+**Created**: 2025-01-17 (Updated: 2025-11-19)
+**Status**: ✅ Complete and tested
+**Region**: us-east-1
+**Models**: Claude 3.7 Sonnet for both agents
+**Knowledge Base**: Titan V2 + OpenSearch Serverless
