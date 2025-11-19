@@ -1,6 +1,6 @@
 # AWS Legal Assistant: Private LLM + RAG Platform
 
-**Status**: 🟢 **Planning Phase Complete - Ready for Multi-Agent Implementation**
+**Status**: 🟢 **Infrastructure Phase Complete - Ready for Backend & Frontend Development**
 
 A private, VPC-based legal assistant platform using Claude via Bedrock, with RAG (Retrieval-Augmented Generation), 4 intelligent workflows, and a React frontend mimicking Claude.ai's interface.
 
@@ -164,19 +164,29 @@ master                  # Main branch (documentation, shared)
 - [x] Create system architecture
 - [x] Initialize git branches
 
-### **Phase 2: ⏳ Infrastructure Setup (YOUR NEXT STEP)**
-- [ ] Create Bedrock Agents (L1, L2) in AWS console
-- [ ] Create Bedrock Knowledge Base
-- [ ] Deploy CloudFormation stacks
-- [ ] Provision DynamoDB tables
-- [ ] Set up S3 buckets
+### **Phase 2: ✅ Bedrock Agents & Knowledge Base (COMPLETE)**
+- [x] Create Bedrock Agent L1 (Claude 3.7 Sonnet)
+- [x] Create Bedrock Agent L2 (Claude 3.7 Sonnet)
+- [x] Create Bedrock Knowledge Base with Titan V2 embeddings
+- [x] Configure OpenSearch Serverless vector store
+- [x] Validate agent functionality with KB
 
-### **Phase 3: ⏳ Parallel Development**
-- **Frontend Agent**: Build React components
-- **Backend Agent**: Build Lambda functions
-- **Infrastructure Agent**: Monitor and adjust
+### **Phase 3: ✅ Infrastructure as Code (COMPLETE)**
+- [x] CloudFormation DynamoDB template (7 tables with GSI, streams, TTL)
+- [x] CloudFormation S3 template (Documents & Logging buckets with lifecycle policies)
+- [x] CloudFormation IAM template (Least-privilege roles for Lambda, Step Functions, API Gateway)
+- [x] CloudFormation Lambda template (5 API handler functions + layer)
+- [x] CloudFormation API Gateway template (10 REST endpoints with request validation)
+- [x] CloudFormation Step Functions template (4 state machines for L1-L4 workflows)
+- [x] Deployment automation scripts (deploy.sh, validate.sh, cleanup.sh)
+- [x] Complete DEPLOYMENT_GUIDE.md with troubleshooting
 
-### **Phase 4: ⏳ Integration & Launch**
+### **Phase 4: ⏳ Parallel Development (YOUR NEXT STEP)**
+- **Frontend Agent**: Build React components on `agent/frontend` branch
+- **Backend Agent**: Implement Lambda functions on `agent/backend` branch
+- **Infrastructure Agent**: Monitor and adjust as needed
+
+### **Phase 5: ⏳ Integration & Launch**
 - End-to-end testing
 - Performance tuning
 - Deploy to production
@@ -226,32 +236,52 @@ master                  # Main branch (documentation, shared)
 
 ## Getting Started
 
-### **Prerequisite: Create Bedrock Agents**
-You must manually create these in AWS Bedrock console:
+### **✅ Infrastructure Ready**
 
-1. **Agent L1**: Legal Research & Drafting
-   - Model: Claude 3 Opus
-   - Knowledge Base: legal-kb-aws-law-vpc
-   - Tools: Document search, matter lookup
+All CloudFormation templates and deployment scripts are complete:
+- 6 independent stacks (DynamoDB, S3, IAM, Lambda, API Gateway, Step Functions)
+- Automated deployment orchestration with `deploy.sh`
+- Complete validation suite with `validate.sh`
+- Safe cleanup with `cleanup.sh`
 
-2. **Agent L2**: Document Operations
-   - Model: Claude 3.5 Sonnet
-   - Tools: S3 operations, metadata queries
+**Bedrock Agents Already Created:**
+- Agent L1: `XEPW0R3T5Y` (Claude 3.7 Sonnet)
+- Agent L2: `M2UVNPKGGH` (Claude 3.7 Sonnet)
+- Knowledge Base: `3PNBO55YYV` (Titan V2 + OpenSearch Serverless)
 
-3. **Knowledge Base**: legal-kb-aws-law-vpc
-   - Embedding: Titan Embed G1 Text v2
-   - Data source: S3 (processed-contracts/*)
+### **Deploy Infrastructure to AWS**
 
-### **Then: Deploy Infrastructure**
 ```bash
+# Navigate to infrastructure directory
 cd infrastructure
-./scripts/deploy.sh
+
+# Set environment variables (optional, can use defaults)
+export AWS_REGION=us-east-1
+export BEDROCK_AGENT_L1_ID=XEPW0R3T5Y
+export BEDROCK_AGENT_L2_ID=M2UVNPKGGH
+export BEDROCK_KB_ID=3PNBO55YYV
+
+# Deploy to dev environment
+./deploy.sh dev deploy
+
+# Validate deployment
+./validate.sh dev
+
+# Get API endpoint
+aws cloudformation describe-stacks \
+  --stack-name legal-assistant-apigateway-dev \
+  --query 'Stacks[0].Outputs[?OutputKey==`ApiEndpoint`].OutputValue' \
+  --output text
 ```
 
+See `infrastructure/DEPLOYMENT_GUIDE.md` for detailed instructions.
+
 ### **Then: Parallel Agent Development**
-- Frontend Agent works on `agent/frontend` branch
-- Backend Agent works on `agent/backend` branch
-- Infrastructure Agent monitors and adjusts
+- **Frontend Agent**: Build React components on `agent/frontend` branch
+- **Backend Agent**: Implement Lambda functions on `agent/backend` branch
+- **Infrastructure Agent**: Monitor deployment and adjust as needed
+
+Both backend and frontend agents now have all the infrastructure specifications they need!
 
 ---
 
@@ -320,10 +350,12 @@ See `docs/API_CONTRACTS.md` for full specs.
 
 ## Next Steps (For You)
 
-1. **Create Bedrock Agents** in AWS console (10-15 minutes)
-2. **Set environment variables** with agent IDs
-3. **Run infrastructure deployment** (`./scripts/deploy.sh`)
-4. **Notify agents** they can begin parallel development
+1. **Deploy Infrastructure** (`cd infrastructure && ./deploy.sh dev deploy`)
+2. **Validate Deployment** (`./validate.sh dev`)
+3. **Review Deployment Guide** (`infrastructure/DEPLOYMENT_GUIDE.md`)
+4. **Notify backend & frontend teams** they can begin parallel development
+5. **Frontend team** starts on `agent/frontend` branch
+6. **Backend team** starts on `agent/backend` branch
 
 ---
 
@@ -343,7 +375,9 @@ See `docs/API_CONTRACTS.md` for full specs.
 ---
 
 **Project Created**: 2025-01-17
-**Status**: Ready for Implementation ✅
+**Infrastructure Complete**: ✅ CloudFormation + Bedrock agents + deployment automation
+**Status**: Ready for Backend & Frontend Implementation
 **Region**: US-East-1
 **VPC**: Already provisioned
+**Next Phase**: Parallel agent development on independent branches
 
