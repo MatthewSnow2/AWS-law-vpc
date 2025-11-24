@@ -4,13 +4,13 @@
 
 import { create } from 'zustand';
 import { ChatState, Conversation, ConversationDetails, Message } from '@/types';
-import { useApi } from '@/hooks/useApi';
+import { getApiInstance } from '@/hooks/useApi';
 
 /**
  * Create chat store
  */
 export const useChatStore = create<ChatState>((set, get) => {
-  const api = useApi();
+  const api = getApiInstance();
   const userId = localStorage.getItem('userId') || 'default-user';
 
   return {
@@ -59,7 +59,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     loadConversation: async (conversationId: string) => {
       set({ isLoading: true, error: null });
       try {
-        const data = await api.getConversationDetails(conversationId);
+        const response = await api.get(`/conversations/${conversationId}`);
+        const data = response.data;
         set({
           activeConversation: data.conversation,
           messages: data.messages,
@@ -97,22 +98,23 @@ export const useChatStore = create<ChatState>((set, get) => {
         }));
 
         // Send to API
-        const response = await api.sendMessage(
-          state.activeConversation.conversationId,
+        const response = await api.post('/messages', {
+          conversationId: state.activeConversation.conversationId,
           userId,
-          content,
-          intent
-        );
+          messageContent: content,
+          intent,
+        });
+        const apiResponse = response.data;
 
         // Add assistant response
         const assistantMessage: Message = {
           conversationId: state.activeConversation.conversationId,
-          messageId: response.messageId,
-          timestamp: response.timestamp,
+          messageId: apiResponse.messageId,
+          timestamp: apiResponse.timestamp,
           role: 'assistant',
-          content: response.response,
-          citations: response.citations,
-          workflowId: response.workflowId,
+          content: apiResponse.response,
+          citations: apiResponse.citations,
+          workflowId: apiResponse.workflowId,
         };
 
         set((s) => ({
@@ -137,11 +139,18 @@ export const useChatStore = create<ChatState>((set, get) => {
       set({ isLoading: true, error: null });
 
       try {
-        const response = await api.uploadDocument(
-          state.activeConversation.conversationId,
-          matterId,
-          file
-        );
+        const formData = new FormData();
+        formData.append('conversationId', state.activeConversation.conversationId);
+        formData.append('matterId', matterId);
+        formData.append('fileName', file.name);
+        formData.append('fileContent', file);
+
+        const response = await api.post('/upload', formData, {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          },
+        });
+        const uploadResponse = response.data;
 
         // Update active conversation documents
         if (state.activeConversation) {
@@ -151,14 +160,14 @@ export const useChatStore = create<ChatState>((set, get) => {
               documents: [
                 ...state.activeConversation.documents,
                 {
-                  documentId: response.documentId,
+                  documentId: uploadResponse.documentId,
                   matterId,
-                  fileName: response.fileName,
+                  fileName: uploadResponse.fileName,
                   uploadedBy: userId,
                   uploadedAt: new Date().toISOString(),
-                  s3Uri: response.s3Uri,
+                  s3Uri: uploadResponse.s3Uri,
                   documentType: 'other',
-                  status: response.status,
+                  status: uploadResponse.status,
                   fileSize: file.size,
                 },
               ],

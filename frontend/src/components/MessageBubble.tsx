@@ -2,11 +2,11 @@
  * MessageBubble - Individual message display component
  */
 
-import React from 'react';
+import { FC } from 'react';
+import { FileText } from 'lucide-react';
 import { MessageBubbleProps } from '@/types';
-import { FileText, ExternalLink } from 'lucide-react';
 
-export const MessageBubble: React.FC<MessageBubbleProps> = ({ message, isUser }) => {
+export const MessageBubble: FC<MessageBubbleProps> = ({ message, isUser }) => {
   const formatTime = (timestamp: string) => {
     return new Date(timestamp).toLocaleTimeString([], {
       hour: '2-digit',

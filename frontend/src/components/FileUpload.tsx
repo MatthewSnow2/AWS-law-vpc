@@ -2,14 +2,14 @@
  * FileUpload - Document upload component
  */
 
-import React, { useRef } from 'react';
+import { FC, useRef, useState, DragEvent, ChangeEvent } from 'react';
 import { FileUploadProps } from '@/types';
 import { Upload, AlertCircle } from 'lucide-react';
 
-export const FileUpload: React.FC<FileUploadProps> = ({ onUpload, loading }) => {
+export const FileUpload: FC<FileUploadProps> = ({ onUpload, loading }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragActive, setDragActive] = React.useState(false);
-  const [uploadError, setUploadError] = React.useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const ALLOWED_EXTENSIONS = ['pdf', 'docx', 'doc', 'txt'];
   const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
@@ -37,7 +37,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onUpload, loading }) => 
     }
   };
 
-  const handleDrag = (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrag = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === 'dragenter' || e.type === 'dragover') {
@@ -47,7 +47,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onUpload, loading }) => 
     }
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
@@ -58,7 +58,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onUpload, loading }) => 
     }
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.currentTarget.files;
     if (files?.[0]) {
       handleFileSelect(files[0]);

@@ -1,0 +1,337 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Legal Assistant API Gateway and Lambda Integration'
+
+Parameters:
+  LambdaRoleArn:
+    Type: String
+    Default: 'arn:aws:iam::071695389069:role/legal-assistant-lambda-role'
+    Description: IAM role ARN for Lambda execution
+
+  EnvironmentStage:
+    Type: String
+    Default: 'dev'
+    Description: Environment stage
+
+Resources:
+  # API Gateway REST API
+  LegalAssistantApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: legal-assistant-api-dev
+      Description: Legal Assistant API for Bedrock integration
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+
+  # Lambda Functions with inline code
+  ChatMessageFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: legal-assistant-messages
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !Ref LambdaRoleArn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          CONVERSATIONS_TABLE: Conversations-dev
+          MESSAGES_TABLE: Messages-dev
+          DOCUMENTS_TABLE: Documents-dev
+          WORKFLOWS_TABLE: Workflows-dev
+          APPROVAL_QUEUE_TABLE: ApprovalQueue-dev
+          USERS_TABLE: Users-dev
+          AUDIT_LOG_TABLE: AuditLog-dev
+          DOCUMENTS_BUCKET: aws-law-vpc-documents-dev
+          BEDROCK_AGENT_L1_ID: XEPW0R3T5Y
+          BEDROCK_AGENT_L2_ID: M2UVNPKGGH
+          BEDROCK_KB_ID: 3PNBO55YYV
+      Code:
+        ZipFile: |
+          export const handler = async (event) => {
+            return {
+              statusCode: 200,
+              body: JSON.stringify({
+                message: 'Chat endpoint - placeholder',
+                event: event
+              })
+            };
+          };
+
+  UploadFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: legal-assistant-upload
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !Ref LambdaRoleArn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          DOCUMENTS_BUCKET: aws-law-vpc-documents-dev
+      Code:
+        ZipFile: |
+          export const handler = async (event) => {
+            return {
+              statusCode: 200,
+              body: JSON.stringify({
+                message: 'Upload endpoint - placeholder'
+              })
+            };
+          };
+
+  ConversationFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: legal-assistant-conversations
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !Ref LambdaRoleArn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          CONVERSATIONS_TABLE: Conversations-dev
+      Code:
+        ZipFile: |
+          export const handler = async (event) => {
+            return {
+              statusCode: 200,
+              body: JSON.stringify({
+                message: 'Conversations endpoint - placeholder'
+              })
+            };
+          };
+
+  WorkflowFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: legal-assistant-workflow
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !Ref LambdaRoleArn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          WORKFLOWS_TABLE: Workflows-dev
+      Code:
+        ZipFile: |
+          export const handler = async (event) => {
+            return {
+              statusCode: 200,
+              body: JSON.stringify({
+                message: 'Workflow endpoint - placeholder'
+              })
+            };
+          };
+
+  ApprovalFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: legal-assistant-approval
+      Runtime: nodejs20.x
+      Handler: index.handler
+      Role: !Ref LambdaRoleArn
+      Timeout: 60
+      MemorySize: 512
+      Environment:
+        Variables:
+          APPROVAL_QUEUE_TABLE: ApprovalQueue-dev
+      Code:
+        ZipFile: |
+          export const handler = async (event) => {
+            return {
+              statusCode: 200,
+              body: JSON.stringify({
+                message: 'Approval queue endpoint - placeholder'
+              })
+            };
+          };
+
+  # Lambda Permissions for API Gateway
+  ChatMessagePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatMessageFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*/*'
+
+  UploadPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref UploadFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*/*'
+
+  ConversationPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ConversationFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*/*'
+
+  WorkflowPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WorkflowFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*/*'
+
+  ApprovalPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApprovalFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${LegalAssistantApi}/*/*'
+
+  # API Gateway Resources and Methods
+  MessagesResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: messages
+
+  MessagesMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref MessagesResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ChatMessageFunction.Arn}/invocations'
+
+  UploadResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: upload
+
+  UploadMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref UploadResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UploadFunction.Arn}/invocations'
+
+  ConversationsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: conversations
+
+  ConversationsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ConversationsResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ConversationFunction.Arn}/invocations'
+
+  WorkflowResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: workflow
+
+  WorkflowDetailResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !Ref WorkflowResource
+      PathPart: '{workflowId}'
+
+  WorkflowMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref WorkflowDetailResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      RequestParameters:
+        method.request.path.workflowId: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WorkflowFunction.Arn}/invocations'
+
+  ApprovalQueueResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ParentId: !GetAtt LegalAssistantApi.RootResourceId
+      PathPart: approval-queue
+
+  ApprovalQueueMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      ResourceId: !Ref ApprovalQueueResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ApprovalFunction.Arn}/invocations'
+
+  # API Deployment
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - MessagesMethod
+      - UploadMethod
+      - ConversationsMethod
+      - WorkflowMethod
+      - ApprovalQueueMethod
+    Properties:
+      RestApiId: !Ref LegalAssistantApi
+      StageName: !Ref EnvironmentStage
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub 'https://${LegalAssistantApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentStage}'
+    Export:
+      Name: LegalAssistantApiEndpoint
+
+  ChatMessageFunctionArn:
+    Description: Chat Message Lambda ARN
+    Value: !GetAtt ChatMessageFunction.Arn
+
+  UploadFunctionArn:
+    Description: Upload Lambda ARN
+    Value: !GetAtt UploadFunction.Arn
+
+  ConversationFunctionArn:
+    Description: Conversation Lambda ARN
+    Value: !GetAtt ConversationFunction.Arn
+
+  WorkflowFunctionArn:
+    Description: Workflow Lambda ARN
+    Value: !GetAtt WorkflowFunction.Arn
+
+  ApprovalFunctionArn:
+    Description: Approval Lambda ARN
+    Value: !GetAtt ApprovalFunction.Arn

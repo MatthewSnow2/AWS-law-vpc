@@ -2,18 +2,18 @@
  * ConversationSidebar - List and manage conversations
  */
 
-import React, { useEffect } from 'react';
+import { FC, useState } from 'react';
 import { ConversationSidebarProps, Conversation } from '@/types';
-import { Plus, MessageSquare, Trash2, Clock } from 'lucide-react';
+import { Plus, Clock } from 'lucide-react';
 
-export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
+export const ConversationSidebar: FC<ConversationSidebarProps> = ({
   conversations,
   activeConversation,
   onSelectConversation,
   onNewConversation,
 }) => {
-  const [searchTerm, setSearchTerm] = React.useState('');
-  const [isLoading, setIsLoading] = React.useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [isLoading] = useState(false);
 
   const filteredConversations = conversations.filter(
     (conv) =>

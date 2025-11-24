@@ -21,6 +21,7 @@ import {
   LambdaProxyResponse,
   ChatMessage,
   ChatResponse,
+  Citation,
   ApiError,
 } from "../types/index.js";
 
@@ -72,7 +73,7 @@ export async function handler(event: LambdaProxyEvent): Promise<LambdaProxyRespo
     logger.info("Invoking Bedrock agent", { agentId, workflowType });
 
     let agentResponse = "";
-    let citations = [];
+    let citations: Citation[] = [];
 
     try {
       const result = await bedrock.invokeAgent({

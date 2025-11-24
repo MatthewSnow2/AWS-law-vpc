@@ -11,7 +11,7 @@ import {
   errorResponse,
   validateQueryParams,
 } from "../lib/utils.js";
-import { LambdaProxyEvent, LambdaProxyResponse, ApiError } from "../types/index.js";
+import { LambdaProxyEvent, LambdaProxyResponse, DynamoDBItem, ApiError } from "../types/index.js";
 
 /**
  * Lambda handler for conversation operations
@@ -104,9 +104,9 @@ async function handleGetConversation(event: LambdaProxyEvent): Promise<LambdaPro
     });
 
     // Get associated documents if matter ID exists
-    let documents = [];
+    let documents: DynamoDBItem[] = [];
     if (conversation.matterId) {
-      documents = await dynamodb.listMatterDocuments(conversation.matterId);
+      documents = await dynamodb.listMatterDocuments(conversation.matterId as string);
     }
 
     // Format conversation details

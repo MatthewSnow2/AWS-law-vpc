@@ -4,13 +4,13 @@
 
 import { create } from 'zustand';
 import { ApprovalState, ApprovalItem } from '@/types';
-import { useApi } from '@/hooks/useApi';
+import { getApiInstance } from '@/hooks/useApi';
 
 /**
  * Create approval store
  */
 export const useApprovalStore = create<ApprovalState>((set, get) => {
-  const api = useApi();
+  const api = getApiInstance();
 
   return {
     // State
@@ -22,7 +22,10 @@ export const useApprovalStore = create<ApprovalState>((set, get) => {
     loadApprovals: async () => {
       set({ isLoading: true, error: null });
       try {
-        const data = await api.getApprovalQueue('PENDING', 50);
+        const response = await api.get('/approval-queue', {
+          params: { status: 'PENDING', limit: 50 },
+        });
+        const data = response.data;
         set({
           items: data.approvalItems || [],
           isLoading: false,
@@ -38,7 +41,10 @@ export const useApprovalStore = create<ApprovalState>((set, get) => {
     approveItem: async (id: string, comments?: string) => {
       set({ isLoading: true, error: null });
       try {
-        await api.approveItem(id, 'approved', comments);
+        await api.put(`/approval-queue/${id}`, {
+          decision: 'approved',
+          comments,
+        });
 
         // Update items list - remove approved item
         set((state) => ({
@@ -56,7 +62,10 @@ export const useApprovalStore = create<ApprovalState>((set, get) => {
     rejectItem: async (id: string, comments?: string) => {
       set({ isLoading: true, error: null });
       try {
-        await api.approveItem(id, 'rejected', comments);
+        await api.put(`/approval-queue/${id}`, {
+          decision: 'rejected',
+          comments,
+        });
 
         // Update items list - remove rejected item
         set((state) => ({
@@ -74,7 +83,10 @@ export const useApprovalStore = create<ApprovalState>((set, get) => {
     requestRevision: async (id: string, request: string) => {
       set({ isLoading: true, error: null });
       try {
-        await api.approveItem(id, 'requires_revision', request);
+        await api.put(`/approval-queue/${id}`, {
+          decision: 'requires_revision',
+          comments: request,
+        });
 
         // Update item status
         set((state) => ({

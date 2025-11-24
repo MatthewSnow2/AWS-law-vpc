@@ -2,15 +2,15 @@
  * ChatInput - Message input component
  */
 
-import React, { useState } from 'react';
+import { FC, FormEvent, useState } from 'react';
 import { ChatInputProps } from '@/types';
 import { Send } from 'lucide-react';
 
-export const ChatInput: React.FC<ChatInputProps> = ({ onSend, loading }) => {
+export const ChatInput: FC<ChatInputProps> = ({ onSend, loading }) => {
   const [message, setMessage] = useState('');
   const [intent, setIntent] = useState<string>('general');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (message.trim() && !loading) {
       onSend(message);

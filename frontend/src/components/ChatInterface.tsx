@@ -2,7 +2,7 @@
  * ChatInterface - Main chat component
  */
 
-import React, { useEffect, useRef } from 'react';
+import { FC, useEffect, useRef } from 'react';
 import { useChatStore, useChatMessages, useActiveConversation, useChatLoading } from '@/stores/chatStore';
 import { MessageBubble } from './MessageBubble';
 import { ChatInput } from './ChatInput';
@@ -13,7 +13,7 @@ export interface ChatInterfaceProps {
   conversationId?: string;
 }
 
-export const ChatInterface: React.FC<ChatInterfaceProps> = ({ conversationId }) => {
+export const ChatInterface: FC<ChatInterfaceProps> = ({ conversationId }) => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const messages = useChatMessages();

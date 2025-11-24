@@ -20,6 +20,7 @@ interface ApprovalDecision {
   decision: "approved" | "rejected" | "requires_revision";
   comments?: string;
   revisedContent?: string;
+  [key: string]: unknown;
 }
 
 /**

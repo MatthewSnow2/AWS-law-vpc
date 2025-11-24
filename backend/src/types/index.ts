@@ -13,6 +13,7 @@ export interface ChatMessage {
   messageContent: string;
   intent?: "summarize" | "analyze" | "draft" | "review" | "search" | "general";
   timestamp?: string;
+  [key: string]: unknown;
 }
 
 export interface ChatResponse {
@@ -40,6 +41,7 @@ export interface DocumentUpload {
   fileName: string;
   fileContent: string | Buffer;
   documentType?: "contract" | "agreement" | "brief" | "memo" | "other";
+  [key: string]: unknown;
 }
 
 export interface UploadResponse {

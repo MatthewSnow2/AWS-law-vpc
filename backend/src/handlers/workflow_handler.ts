@@ -10,7 +10,7 @@ import {
   errorResponse,
   validateQueryParams,
 } from "../lib/utils.js";
-import { LambdaProxyEvent, LambdaProxyResponse, ApiError } from "../types/index.js";
+import { LambdaProxyEvent, LambdaProxyResponse, DynamoDBItem, ApiError } from "../types/index.js";
 
 /**
  * Lambda handler for workflow status queries
@@ -46,9 +46,9 @@ export async function handler(event: LambdaProxyEvent): Promise<LambdaProxyRespo
     });
 
     // Get associated messages for execution history
-    let messages = [];
+    let messages: DynamoDBItem[] = [];
     if (workflow.conversationId) {
-      messages = await dynamodb.getConversationMessages(workflow.conversationId, {
+      messages = await dynamodb.getConversationMessages(workflow.conversationId as string, {
         limit: 50,
       });
     }

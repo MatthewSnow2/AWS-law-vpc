@@ -13,7 +13,7 @@ let axiosInstance: AxiosInstance;
 /**
  * Initialize axios instance
  */
-function getApiInstance(): AxiosInstance {
+export function getApiInstance(): AxiosInstance {
   if (!axiosInstance) {
     axiosInstance = axios.create({
       baseURL: API_BASE_URL,
